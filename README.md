@@ -1,12 +1,18 @@
 # Meld
 
-> **Ultra-lightweight Windows 11 Desktop Theme Deck & Media Orchestrator** — switch **Wallpaper Engine**, **Rainmeter**, **Weyv Desktop Lyrics**, and **Zen Browser** themes instantaneously from your Numpad inside a single **`1.02 MB`** standalone `.exe` (`~3 MB` idle RAM · `0.00%` idle CPU).
+> **Ultra-lightweight Windows 11 Desktop Theme Deck & Media Orchestrator** — switch **Wallpaper Engine**, **Rainmeter**, **Weyv Desktop Lyrics**, and **Zen Browser** themes instantaneously from your Numpad inside a single **`1.00 MB`** standalone `.exe` (`~3 MB` idle RAM · `0.00%` idle CPU).
 
 [![Version](https://img.shields.io/badge/version-v1.6.0-10b981?style=flat-square)](#)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0ea5e9?style=flat-square)](#)
 [![Binary Size](https://img.shields.io/badge/binary-~1.00%20MB%20standalone-a855f7?style=flat-square)](#)
 [![Idle CPU](https://img.shields.io/badge/idle%20CPU-0.00%25-22c55e?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
+
+<p align="center">
+  <img src="docs/screenshots/meld-studio-overview.png" width="100%" alt="Meld Studio — Numpad Stream Deck and 1:1 Live Desktop Preview" />
+  <br />
+  <sub><em><strong>Meld Studio Overview:</strong> Desktop-scoped 3×3 Numpad Stream Deck (0–9), one-click live desktop snapshot, and physical 1:1 1920×1080 theme preview.</em></sub>
+</p>
 
 ---
 
@@ -27,10 +33,26 @@ Most Windows customization launchers keep a heavy Chromium/Electron runtime resi
 - **Hold-to-Peek `3×3` HUD (`Hold Numpad 0` or `Hold Numpad +`)**: Summons a translucent Fenn-glass `3×3` cheat-sheet overlay showing all 9 Numpad slots, accent orbs, and active `LIVE` status.
 - **Fenn-Style Top Notch Toast OSD**: Layered Win32 alpha-blended pill notification on theme switches and track changes.
 
+<p align="center">
+  <img src="docs/screenshots/notch-toast-osd.png" width="446" alt="Meld Fenn-Style Top Notch Toast OSD" />
+  <br />
+  <sub><em><strong>Fenn-Glass Top Notch OSD:</strong> Translucent alpha-blended Win32 pill displaying the active preset and bound Numpad slot on theme or track switch.</em></sub>
+</p>
+
+---
+
 ### 2. Live Wallpaper Engine + Rainmeter Orchestration (`PerMonitorV2` Pixel-Exact)
 - **Wallpaper Engine**: Auto-discovers installed Workshop & local projects (`project.json`), switches scenes seamlessly, controls playback speed & mute state, and includes a **Windows Accent Guard** so Wallpaper Engine never hijacks your taskbar/border colors.
 - **Rainmeter Live Styling (Non-Destructive)**: Activates each theme's exact Rainmeter `.ini` layout (`100%` physical pixel coordinates across `100%–200%` DPI scaling) and applies per-theme `[!SetTransparency]`, `[!ClickThrough]`, `[!ZPos]`, and in-memory `[!SetVariable]` accent tinting without modifying your `.ini` files on disk.
 - **1-Click Snapshot ("Save Current Desktop as Theme")**: Captures your live Wallpaper Engine scene, active Rainmeter skins + coordinates, and live Weyv Lyrics window bounds into a new Numpad preset in one click.
+
+<p align="center">
+  <img src="docs/screenshots/rainmeter-live-styling.png" width="741" alt="Per-Theme Rainmeter Skin Coordinates and Live Styling" />
+  <br />
+  <sub><em><strong>Per-Theme Rainmeter Controls:</strong> Exact physical X/Y pixel sliders, screen-edge snapping, live opacity, non-destructive accent tinting, click-through, and Z-order per skin.</em></sub>
+</p>
+
+---
 
 ### 3. Weyv Desktop Lyrics Integration (`v1.6.0`)
 - **Spotify-Gated Lifecycle (`0 MB` Idle Overhead)**: Launches `Weyv.exe` in **Lyrics-only + Desktop-layer mode** strictly when `Spotify.exe` is running (all 24 non-lyrics widgets disabled) and shuts Weyv + helper processes down cleanly the instant Spotify closes.
@@ -39,6 +61,14 @@ Most Windows customization launchers keep a heavy Chromium/Electron runtime resi
   - **Spotify Cover (`Dynamic` Live Per Song)**: Uses Weyv's native cover-art palette engine (`lyricsColorMode: "art"`, `moodSync: true`) to extract dominant hues live from the album cover of whichever song is playing on Spotify — updating automatically on every track change with **zero Weyv restarts**.
   - **Match Wallpaper (`Auto`)**: Samples pixels directly from your active wallpaper (`180°` vertical shade; automatic crisp white-to-grey on monochrome/B&W wallpapers).
 - **Per-Theme Placement, Box Size & Built-In Font**: Stores independent `X`, `Y`, `Width`, `Height`, alignment (`Left` / `Center` / `Right`), and Weyv built-in font (`Modern`, `Condensed`, `Serif`, `Mono`, `Handwritten`) per theme via an interactive `16:9` drag stage or 1-click live window capture.
+
+<p align="center">
+  <img src="docs/screenshots/weyv-lyrics-studio.png" width="100%" alt="Weyv Per-Theme Lyrics Colour, Dynamic Spotify Cover Art, Built-In Fonts, and 16:9 Placement Stage" />
+  <br />
+  <sub><em><strong>Per-Theme Weyv Lyrics Studio:</strong> Switch per theme between Set Colour, live Dynamic Spotify Album Cover palettes, or Wallpaper Match, paired with Weyv's 5 built-in fonts and an interactive 16:9 desktop placement stage.</em></sub>
+</p>
+
+---
 
 ### 4. Desktop-Only Numpad Spotify Controller
 Targets **`Spotify.exe` directly** via WinRT `GlobalSystemMediaTransportControlsSessionManager` + Windows Core Audio `ISimpleAudioVolume` (so YouTube or browser tabs never hijack your media keys, and Spotify volume never touches game/system volume):
@@ -52,6 +82,14 @@ Targets **`Spotify.exe` directly** via WinRT `GlobalSystemMediaTransportControls
 | **`Numpad *`** | **Spotify-Only App Volume `+8%`** (`ISimpleAudioVolume`) | Yes |
 | **`Numpad /`** | **Spotify-Only App Volume `-8%`** (`ISimpleAudioVolume`) | Yes |
 | **`Numpad .`** | **Mute / Unmute Spotify** *(or Toggle Desktop Icons / Focus Spotify)* | Yes |
+
+<p align="center">
+  <img src="docs/screenshots/spotify-numpad-deck.png" width="732" alt="Desktop-Only Spotify Numpad Deck and Per-App Volume Mixer" />
+  <br />
+  <sub><em><strong>Desktop-Only Spotify Numpad Deck:</strong> Direct Spotify.exe GSMTC media controls and per-app Core Audio volume bindings (+, -, Enter, *, /, .) active strictly when the Desktop is focused.</em></sub>
+</p>
+
+---
 
 ### 5. Fullscreen Game Optimizer (`0.00%` Polling · Anti-Cheat Safe)
 - Event-driven `SetWinEventHook` detects borderless or exclusive D3D/Vulkan/OpenGL fullscreen games (ignoring browsers/video players), automatically suspends non-pinned Rainmeter skins and closes Weyv Lyrics (`0 MB` RAM / `0%` GPU overhead while gaming, zero `OpenProcess` calls on games), then restores your exact desktop layout when you exit to Desktop.
@@ -101,7 +139,7 @@ Targets **`Spotify.exe` directly** via WinRT `GlobalSystemMediaTransportControls
 
 ### Windows (PowerShell)
 ```powershell
-git clone https://github.com/yourbodygaurdfr/meld.git
+git clone https://github.com/<your-username>/meld.git
 cd meld
 .\scripts\build.ps1
 # Output: .\release\Meld.exe
@@ -112,7 +150,7 @@ cd meld
 sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
 rustup target add x86_64-pc-windows-gnu
 
-git clone https://github.com/yourbodygaurdfr/meld.git
+git clone https://github.com/<your-username>/meld.git
 cd meld
 bash scripts/build.sh
 # Output: ./release/Meld.exe
@@ -124,6 +162,7 @@ bash scripts/build.sh
 
 ```text
 meld/
+├── docs/screenshots/         # README UI & OSD feature screenshots
 ├── meld-app/                 # Native Rust Win32 daemon, hooks, GSMTC/CoreAudio & WebView2 host
 │   ├── assets/               # App icon, PerMonitorV2 manifest, PE resources & gzipped UI bundle
 │   ├── src/                  # Modular Rust subsystems (hook, executor, weyv_sync, spotify_ctl, ...)
