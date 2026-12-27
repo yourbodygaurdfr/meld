@@ -1,1 +1,146 @@
 # Meld
+
+> **Ultra-lightweight Windows 11 Desktop Theme Deck & Media Orchestrator** — switch **Wallpaper Engine**, **Rainmeter**, **Weyv Desktop Lyrics**, and **Zen Browser** themes instantaneously from your Numpad inside a single **`1.02 MB`** standalone `.exe` (`~3 MB` idle RAM · `0.00%` idle CPU).
+
+[![Version](https://img.shields.io/badge/version-v1.6.0-10b981?style=flat-square)](#)
+[![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0ea5e9?style=flat-square)](#)
+[![Binary Size](https://img.shields.io/badge/binary-~1.00%20MB%20standalone-a855f7?style=flat-square)](#)
+[![Idle CPU](https://img.shields.io/badge/idle%20CPU-0.00%25-22c55e?style=flat-square)](#)
+[![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
+
+---
+
+## Why Meld?
+
+Most Windows customization launchers keep a heavy Chromium/Electron runtime resident in memory (`150–400 MB` RAM) just to listen for hotkeys. **Meld** separates its background daemon from its configuration Studio:
+
+- **Zero-WebView Background Daemon (`~2.5–4 MB` RAM · `0.00%` Idle CPU)**: Runs purely on native Win32 kernel hooks (`SetWindowsHookExW`, `SetWinEventHook`, `WaitForSingleObject`, `FindFirstChangeNotificationW`) with **zero polling timers** while idle.
+- **On-Demand Embedded Studio (`WebView2`)**: Opens a full visual Theme Deck & Live Desktop Placement Studio only while you are actively editing presets, then unloads completely the moment you close the window.
+- **Single Portable Executable (`Meld.exe`, `1,021 KB`)**: No installers, no runtime folders, and `100%` safe alongside **Mica For Everyone**, **Windhawk**, **Transparent Zen**, **TranslucentTB**, and **Fenn**.
+
+---
+
+## Key Features
+
+### 1. Desktop-Scoped Numpad Stream Deck (`0–9` + Hold-to-Peek HUD)
+- **Strictly Desktop-Scoped**: Hotkeys fire **only** when your Windows Desktop (`Progman` / `WorkerW` / `SHELLDLL_DefView`) has focus — Calculator, Excel, browsers, chats, and games receive completely normal Numpad input.
+- **Hold-to-Peek `3×3` HUD (`Hold Numpad 0` or `Hold Numpad +`)**: Summons a translucent Fenn-glass `3×3` cheat-sheet overlay showing all 9 Numpad slots, accent orbs, and active `LIVE` status.
+- **Fenn-Style Top Notch Toast OSD**: Layered Win32 alpha-blended pill notification on theme switches and track changes.
+
+### 2. Live Wallpaper Engine + Rainmeter Orchestration (`PerMonitorV2` Pixel-Exact)
+- **Wallpaper Engine**: Auto-discovers installed Workshop & local projects (`project.json`), switches scenes seamlessly, controls playback speed & mute state, and includes a **Windows Accent Guard** so Wallpaper Engine never hijacks your taskbar/border colors.
+- **Rainmeter Live Styling (Non-Destructive)**: Activates each theme's exact Rainmeter `.ini` layout (`100%` physical pixel coordinates across `100%–200%` DPI scaling) and applies per-theme `[!SetTransparency]`, `[!ClickThrough]`, `[!ZPos]`, and in-memory `[!SetVariable]` accent tinting without modifying your `.ini` files on disk.
+- **1-Click Snapshot ("Save Current Desktop as Theme")**: Captures your live Wallpaper Engine scene, active Rainmeter skins + coordinates, and live Weyv Lyrics window bounds into a new Numpad preset in one click.
+
+### 3. Weyv Desktop Lyrics Integration (`v1.6.0`)
+- **Spotify-Gated Lifecycle (`0 MB` Idle Overhead)**: Launches `Weyv.exe` in **Lyrics-only + Desktop-layer mode** strictly when `Spotify.exe` is running (all 24 non-lyrics widgets disabled) and shuts Weyv + helper processes down cleanly the instant Spotify closes.
+- **Per-Theme Lyrics Colour Modes**:
+  - **Set Colour (`Solid Colour` or `Vertical Shade`)**: Lock a custom `#HEX` per theme — either as a crisp flat solid colour or a smooth `180°` lighter-to-darker vertical shade.
+  - **Spotify Cover (`Dynamic` Live Per Song)**: Uses Weyv's native cover-art palette engine (`lyricsColorMode: "art"`, `moodSync: true`) to extract dominant hues live from the album cover of whichever song is playing on Spotify — updating automatically on every track change with **zero Weyv restarts**.
+  - **Match Wallpaper (`Auto`)**: Samples pixels directly from your active wallpaper (`180°` vertical shade; automatic crisp white-to-grey on monochrome/B&W wallpapers).
+- **Per-Theme Placement, Box Size & Built-In Font**: Stores independent `X`, `Y`, `Width`, `Height`, alignment (`Left` / `Center` / `Right`), and Weyv built-in font (`Modern`, `Condensed`, `Serif`, `Mono`, `Handwritten`) per theme via an interactive `16:9` drag stage or 1-click live window capture.
+
+### 4. Desktop-Only Numpad Spotify Controller
+Targets **`Spotify.exe` directly** via WinRT `GlobalSystemMediaTransportControlsSessionManager` + Windows Core Audio `ISimpleAudioVolume` (so YouTube or browser tabs never hijack your media keys, and Spotify volume never touches game/system volume):
+
+| Desktop Numpad Key | Default Action | Customisable? |
+| :--- | :--- | :---: |
+| **`Numpad 0` – `9`** | Switch Desktop Theme Preset (`Hold 0` = Peek `3×3` Deck HUD) | Per-theme |
+| **`Numpad +`** | Spotify **Next Track** (+ Notch Track OSD) | Yes |
+| **`Numpad -`** | Spotify **Previous Track** | Yes |
+| **`Numpad Enter`** | Spotify **Play / Pause** (auto-launches Spotify if closed) | Yes |
+| **`Numpad *`** | **Spotify-Only App Volume `+8%`** (`ISimpleAudioVolume`) | Yes |
+| **`Numpad /`** | **Spotify-Only App Volume `-8%`** (`ISimpleAudioVolume`) | Yes |
+| **`Numpad .`** | **Mute / Unmute Spotify** *(or Toggle Desktop Icons / Focus Spotify)* | Yes |
+
+### 5. Fullscreen Game Optimizer (`0.00%` Polling · Anti-Cheat Safe)
+- Event-driven `SetWinEventHook` detects borderless or exclusive D3D/Vulkan/OpenGL fullscreen games (ignoring browsers/video players), automatically suspends non-pinned Rainmeter skins and closes Weyv Lyrics (`0 MB` RAM / `0%` GPU overhead while gaming, zero `OpenProcess` calls on games), then restores your exact desktop layout when you exit to Desktop.
+
+### 6. Zen Browser Transparency-Safe Accent Sync
+- Non-destructively syncs `--zen-primary-color`, URL bar focus glow, tab selection borders, and a compact 2-per-row Essentials grid into your Zen Browser profile (`chrome/meld-zen-theme.css`) using `color-mix(in srgb, <accent>, transparent)` — keeping **Mica For Everyone** and **Transparent Zen** blur 100% intact.
+
+---
+
+## Architecture
+
+```text
+┌───────────────────────────────────────────────────────────────────────────┐
+│                         Meld.exe (~1.00 MB PE32+)                         │
+├─────────────────────────────────────┬─────────────────────────────────────┤
+│   Always-On Win32 Daemon (~3 MB)    │   On-Demand Studio UI (WebView2)    │
+│ ─────────────────────────────────── │ ─────────────────────────────────── │
+│ • WH_KEYBOARD_LL Desktop Numpad     │ • Embedded gzipped React 19 + Vite  │
+│ • SetWinEventHook Game & App Watch  │ • Ephemeral 127.0.0.1 HTTP Bridge   │
+│ • WinRT GSMTC + CoreAudio Spotify   │ • 16:9 Weyv & Rainmeter Drag Stage  │
+│ • Layered GDI+ Notch OSD & Peek HUD │ • Terminates WebView2 on window X   │
+│ • Wallpaper Engine / Rainmeter /    │   returning RAM right back to ~3 MB │
+│   Weyv Lyrics / Zen CSS Reconcilers │                                     │
+└─────────────────────────────────────┴─────────────────────────────────────┘
+```
+
+---
+
+## Installation & Quick Start
+
+1. Download **`Meld.exe`** from the latest [**GitHub Release**](../../releases/latest).
+2. Run **`Meld.exe`** from anywhere:
+   - Meld automatically installs a clean, Mark-of-the-Web-free copy to `%LOCALAPPDATA%\Meld\Meld.exe`, promotes its Windows 11 System Tray icon, and registers instant logon auto-start (`--background`).
+3. Click the **Meld tray icon** (or launch `Meld.exe` again) anytime to open **Meld Studio**.
+
+> **Windows 11 + Wallpaper Engine Tip (Preventing Desktop-Layer Reload Flashes):**  
+> When using desktop-layer widgets attached to `Progman` / `WorkerW` (such as Weyv Desktop Lyrics), open **Wallpaper Engine -> Settings -> General** and uncheck **`Override wallpaper image`** (and `Override lockscreen image`). On Windows 11 24H2+, leaving `Override wallpaper image` enabled causes Wallpaper Engine to re-issue `SPI_SETDESKWALLPAPER` in a loop whenever any desktop-layer widget attaches to `WorkerW`.
+
+---
+
+## Building from Source
+
+### Prerequisites
+- **Node.js `20+`** & `npm`
+- **Rust `stable`** (`rustup`)
+- **MinGW-w64 (`x86_64-pc-windows-gnu`)** *(recommended for smallest `< 1.02 MB` static binary)* or **Visual Studio C++ Build Tools (`x86_64-pc-windows-msvc`)**
+
+### Windows (PowerShell)
+```powershell
+git clone https://github.com/yourbodygaurdfr/meld.git
+cd meld
+.\scripts\build.ps1
+# Output: .\release\Meld.exe
+```
+
+### Linux / WSL Cross-Compile (`ubuntu` / `debian`)
+```bash
+sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+rustup target add x86_64-pc-windows-gnu
+
+git clone https://github.com/yourbodygaurdfr/meld.git
+cd meld
+bash scripts/build.sh
+# Output: ./release/Meld.exe
+```
+
+---
+
+## Repository Layout
+
+```text
+meld/
+├── meld-app/                 # Native Rust Win32 daemon, hooks, GSMTC/CoreAudio & WebView2 host
+│   ├── assets/               # App icon, PerMonitorV2 manifest, PE resources & gzipped UI bundle
+│   ├── src/                  # Modular Rust subsystems (hook, executor, weyv_sync, spotify_ctl, ...)
+│   ├── build.rs              # PE resource & linker GC script
+│   └── Cargo.toml
+├── meld-preview/             # React 19 + TypeScript + Tailwind CSS v4 Meld Studio UI
+│   └── src/
+├── scripts/
+│   ├── build.ps1             # End-to-end Windows build script
+│   └── build.sh              # End-to-end Linux/WSL cross-compile script
+└── .github/workflows/
+    ├── ci.yml                # Automated build & artifact upload on every push/PR
+    └── release.yml           # Automated GitHub Release publisher on `v*` tags
+```
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

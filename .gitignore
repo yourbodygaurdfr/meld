@@ -1,0 +1,24 @@
+# Rust build artifacts
+/meld-app/target/
+**/*.rs.bk
+*.pdb
+
+# Frontend dependencies & Vite output
+/meld-preview/node_modules/
+/meld-preview/dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Local build outputs (use GitHub Releases for binaries)
+/release/
+*.exe
+!WebView2Loader.dll.gz
+
+# OS & Editor metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp

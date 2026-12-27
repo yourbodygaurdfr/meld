@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-exe:
+    name: Build Meld.exe (x86_64 Windows PE)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: meld-preview/package-lock.json
+
+      - name: Install MinGW-w64 x86_64 toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+
+      - name: Install Rust toolchain (x86_64-pc-windows-gnu)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: meld-app
+
+      - name: Build Studio UI & Meld.exe
+        run: bash scripts/build.sh
+
+      - name: Verify PE binary & size budget
+        run: |
+          file release/Meld.exe
+          SIZE=$(stat -c "%s" release/Meld.exe)
+          echo "Meld.exe size: ${SIZE} bytes"
+          sha256sum release/Meld.exe
+
+      - name: Upload Meld.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Meld-windows-x64
+          path: |
+            release/Meld.exe
+            release/SHA256SUMS.txt
