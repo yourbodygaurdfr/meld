@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { WallpaperSceneId } from '../types';
 
 interface LiveWallpaperCanvasProps {
@@ -6,6 +6,7 @@ interface LiveWallpaperCanvasProps {
   speed?: number;
   customImageUrl?: string;
   customVideoUrl?: string;
+  fallbackImageUrl?: string;
   compact?: boolean;
 }
 
@@ -24,13 +25,38 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
   speed = 1.0,
   customImageUrl,
   customVideoUrl,
+  fallbackImageUrl,
   compact = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [primaryImgFailed, setPrimaryImgFailed] = useState(false);
+  const [fallbackImgFailed, setFallbackImgFailed] = useState(false);
+
+  useEffect(() => {
+    setVideoFailed(false);
+  }, [customVideoUrl]);
+
+  useEffect(() => {
+    setPrimaryImgFailed(false);
+  }, [customImageUrl]);
+
+  useEffect(() => {
+    setFallbackImgFailed(false);
+  }, [fallbackImageUrl]);
+
+  const activeVideoUrl = customVideoUrl && !videoFailed ? customVideoUrl : undefined;
+  const activeImageUrl = !activeVideoUrl
+    ? customImageUrl && !primaryImgFailed
+      ? customImageUrl
+      : fallbackImageUrl && !fallbackImgFailed
+        ? fallbackImageUrl
+        : undefined
+    : undefined;
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || customImageUrl || customVideoUrl) return;
+    if (!canvas || activeImageUrl || activeVideoUrl) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -471,7 +497,7 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
       cancelAnimationFrame(animId);
       ro.disconnect();
     };
-  }, [sceneId, speed, customImageUrl, customVideoUrl, compact]);
+  }, [sceneId, speed, activeImageUrl, activeVideoUrl, compact]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -480,14 +506,15 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
       const clamped = Math.max(0.25, Math.min(3.0, speed || 1.0));
       videoRef.current.playbackRate = clamped;
     }
-  }, [speed, customVideoUrl]);
+  }, [speed, activeVideoUrl]);
 
-  if (customVideoUrl) {
+  if (activeVideoUrl) {
     return (
       <video
         ref={videoRef}
-        key={customVideoUrl}
-        src={customVideoUrl}
+        key={activeVideoUrl}
+        src={activeVideoUrl}
+        onError={() => setVideoFailed(true)}
         autoPlay
         loop
         muted
@@ -497,12 +524,20 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
     );
   }
 
-  if (customImageUrl) {
+  if (activeImageUrl) {
+    const usingPrimary = Boolean(customImageUrl && !primaryImgFailed);
     return (
       <img
-        key={customImageUrl}
-        src={customImageUrl}
-        alt="Live wallpaper preview"
+        key={activeImageUrl}
+        src={activeImageUrl}
+        alt=""
+        onError={() => {
+          if (usingPrimary) {
+            setPrimaryImgFailed(true);
+          } else {
+            setFallbackImgFailed(true);
+          }
+        }}
         className="meld-stage-morph absolute inset-0 w-full h-full object-cover"
       />
     );

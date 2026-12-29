@@ -1,10 +1,11 @@
-import React, { useRef, useState, useEffect } from 'react';
-import { MondWidgetConfig, MondWidgetId, ThemePreset } from '../types';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
+import { DiscoveredSkin, MondWidgetConfig, MondWidgetId, ThemePreset } from '../types';
 import { AnuratiWord } from './AnuratiWord';
 import { RainmeterSkinRenderer } from './RainmeterSkinRenderer';
 
 interface MondWidgetsLayerProps {
   theme: ThemePreset;
+  discoveredSkins?: DiscoveredSkin[];
   screenWidth?: number;
   screenHeight?: number;
   monitorOriginX?: number;
@@ -47,8 +48,23 @@ const MONTHS = [
   'DECEMBER',
 ];
 
+function normSkinKey(s?: string): string {
+  return (s || '').trim().replace(/\//g, '\\').replace(/^\\+|\\+$/g, '').toLowerCase();
+}
+
 /** Canonical unscaled Rainmeter bounding-box dimensions matching `executor.rs` & `scanner.rs` */
-export function resolveSkinBoundingBox(id: string, cfg: MondWidgetConfig): { w: number; h: number } {
+export function resolveSkinBoundingBox(
+  id: string,
+  cfg: MondWidgetConfig,
+  liveSkin?: DiscoveredSkin | null,
+  intrinsic?: { w: number; h: number } | null
+): { w: number; h: number } {
+  if (intrinsic && intrinsic.w >= 8 && intrinsic.h >= 8) {
+    return { w: intrinsic.w, h: intrinsic.h };
+  }
+  if (liveSkin && liveSkin.active && liveSkin.windowW >= 16 && liveSkin.windowH >= 12) {
+    return { w: liveSkin.windowW, h: liveSkin.windowH };
+  }
   if (cfg.skinW && cfg.skinW >= 24 && cfg.skinH && cfg.skinH >= 16) {
     return { w: cfg.skinW, h: cfg.skinH };
   }
@@ -74,6 +90,7 @@ export function resolveSkinBoundingBox(id: string, cfg: MondWidgetConfig): { w: 
 
 export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
   theme,
+  discoveredSkins,
   screenWidth = 1920,
   screenHeight = 1080,
   monitorOriginX = 0,
@@ -87,6 +104,34 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [draggingId, setDraggingId] = useState<MondWidgetId | null>(null);
+  const [intrinsicMap, setIntrinsicMap] = useState<Record<string, { w: number; h: number }>>({});
+
+  const reportIntrinsicSize = useCallback((widgetId: string, w: number, h: number) => {
+    setIntrinsicMap((prev) => {
+      const cur = prev[widgetId];
+      if (cur && cur.w === w && cur.h === h) return prev;
+      return { ...prev, [widgetId]: { w, h } };
+    });
+  }, []);
+
+  const findLiveSkin = useCallback(
+    (cfg: MondWidgetConfig): DiscoveredSkin | null => {
+      if (!discoveredSkins || discoveredSkins.length === 0) return null;
+      const targetCfg = normSkinKey(cfg.configName);
+      const targetIni = normSkinKey(cfg.iniFile);
+      const targetPath = normSkinKey(cfg.iniPath);
+      return (
+        discoveredSkins.find((s) => {
+          if (targetPath && normSkinKey(s.fullIniPath).endsWith(targetPath)) return true;
+          return (
+            normSkinKey(s.configName) === targetCfg &&
+            (!targetIni || normSkinKey(s.iniFile) === targetIni)
+          );
+        }) ?? null
+      );
+    },
+    [discoveredSkins]
+  );
   const dragGrabOffsetRef = useRef<{ dxLocalPx: number; dyLocalPx: number; topLeftMode: boolean }>({
     dxLocalPx: 0,
     dyLocalPx: 0,
@@ -134,7 +179,12 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
 
       const wCfg = theme.widgets[draggingId];
       if (!wCfg) return;
-      const { w: rawW, h: rawH } = resolveSkinBoundingBox(draggingId, wCfg);
+      const { w: rawW, h: rawH } = resolveSkinBoundingBox(
+        draggingId,
+        wCfg,
+        findLiveSkin(wCfg),
+        intrinsicMap[draggingId]
+      );
       const effScale = wCfg.scale || 1;
       const sw = Math.round(rawW * effScale);
       const sh = Math.round(rawH * effScale);
@@ -188,6 +238,8 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
     monitorOriginX,
     monitorOriginY,
     theme.widgets,
+    findLiveSkin,
+    intrinsicMap,
   ]);
 
   const primaryColor = theme.mondTextMode === 'accent' ? theme.accentHex : '#F8FAFC';
@@ -231,7 +283,14 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
         const isSystem =
           id === 'system' || (lowerCfg.includes('mond') && lowerCfg.includes('system'));
 
-        const { w: boxW, h: boxH } = resolveSkinBoundingBox(id, cfg);
+        const matchedLive = findLiveSkin(cfg);
+        const isBuiltinMondArchetype = isClock || isPlayer || isWeather || isRecycle || isSystem;
+        const { w: boxW, h: boxH } = resolveSkinBoundingBox(
+          id,
+          cfg,
+          matchedLive,
+          isBuiltinMondArchetype ? null : intrinsicMap[id]
+        );
         const topLeftMode = cfg.pixelX !== undefined && cfg.pixelY !== undefined;
 
         const virtualPxX = topLeftMode
@@ -299,15 +358,19 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
                 : 'left 380ms cubic-bezier(0.22, 1, 0.36, 1), top 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease, transform 380ms cubic-bezier(0.22, 1, 0.36, 1)',
               pointerEvents: interactiveEdit && cfg.enabled ? 'auto' : 'none',
             }}
-            className={`absolute flex items-center justify-center ${
+            className={`absolute overflow-visible flex ${
+              topLeftMode && !isBuiltinMondArchetype
+                ? 'items-start justify-start'
+                : 'items-center justify-center'
+            } ${
               interactiveEdit && cfg.enabled
                 ? 'cursor-grab active:cursor-grabbing rounded-xl'
                 : ''
             } ${
               isSelected
-                ? 'ring-2 ring-white/75 bg-black/25 backdrop-blur-[1px]'
+                ? 'ring-2 ring-white/75 bg-black/20 backdrop-blur-[1px]'
                 : interactiveEdit && cfg.enabled
-                ? 'hover:ring-1 hover:ring-white/40 hover:bg-black/15'
+                ? 'hover:ring-1 hover:ring-white/40 hover:bg-black/10'
                 : ''
             }`}
           >
@@ -507,6 +570,7 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
                 accentColor={accentColor}
                 bust={skinPreviewBust}
                 now={now}
+                onIntrinsicSize={(w, h) => reportIntrinsicSize(id, w, h)}
               />
             )}
           </div>

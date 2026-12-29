@@ -15,6 +15,7 @@ interface RainmeterSkinRendererProps {
   accentColor: string;
   bust?: number;
   now: Date;
+  onIntrinsicSize?: (w: number, h: number) => void;
 }
 
 const blueprintMemCache = new Map<
@@ -30,16 +31,19 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
   accentColor,
   bust = 0,
   now,
+  onIntrinsicSize,
 }) => {
   const iniTarget = cfg.iniPath || `${cfg.configName}\\${cfg.iniFile}`;
   const cacheKey = `${iniTarget}::${bust}`;
 
   const [livePngAvailable, setLivePngAvailable] = useState<boolean>(false);
   const [liveImgFailed, setLiveImgFailed] = useState<boolean>(false);
+  const [naturalDims, setNaturalDims] = useState<{ w: number; h: number } | null>(null);
   const [blueprint, setBlueprint] = useState<SkinVisualBlueprint | null>(null);
 
   useEffect(() => {
     setLiveImgFailed(false);
+    setNaturalDims(null);
     if (!isRunningInNativeExe() || !iniTarget) {
       setLivePngAvailable(false);
       setBlueprint(null);
@@ -49,6 +53,9 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
     if (cached) {
       setLivePngAvailable(Boolean(cached.livePngPath));
       setBlueprint(cached.blueprint ?? null);
+      if (!cached.livePngPath && cached.blueprint && cached.blueprint.width >= 24 && cached.blueprint.height >= 16) {
+        onIntrinsicSize?.(cached.blueprint.width, cached.blueprint.height);
+      }
       return;
     }
 
@@ -61,6 +68,9 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
       });
       setLivePngAvailable(Boolean(res.livePngPath));
       setBlueprint(res.blueprint ?? null);
+      if (!res.livePngPath && res.blueprint && res.blueprint.width >= 24 && res.blueprint.height >= 16) {
+        onIntrinsicSize?.(res.blueprint.width, res.blueprint.height);
+      }
     });
 
     return () => {
@@ -68,37 +78,48 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
     };
   }, [iniTarget, cacheKey]);
 
-  // 1. Tier 1: Exact transparent PNG captured directly from RainmeterMeterWindow on the user's PC!
+  // 1. Tier 1: Exact transparent 32-bit RGBA PNG captured directly from RainmeterMeterWindow on the user's PC!
+  // Rendered at true 1:1 physical pixel dimensions (`naturalWidth x naturalHeight`) with ZERO clipping!
   const liveSnapUrl =
     livePngAvailable && !liveImgFailed ? getNativeSkinPreviewUrl(iniTarget, bust) : undefined;
   if (liveSnapUrl) {
+    const imgW = naturalDims ? naturalDims.w : boxW;
+    const imgH = naturalDims ? naturalDims.h : boxH;
     return (
       <img
         src={liveSnapUrl}
         alt={cfg.label}
+        onLoad={(e) => {
+          const nw = e.currentTarget.naturalWidth;
+          const nh = e.currentTarget.naturalHeight;
+          if (nw >= 8 && nh >= 8) {
+            setNaturalDims({ w: nw, h: nh });
+            onIntrinsicSize?.(nw, nh);
+          }
+        }}
         onError={() => setLiveImgFailed(true)}
         draggable={false}
-        className="w-full h-full object-contain select-none pointer-events-none drop-shadow-[0_3px_12px_rgba(0,0,0,0.38)]"
+        style={{
+          width: `${imgW}px`,
+          height: `${imgH}px`,
+        }}
+        className="block shrink-0 max-w-none max-h-none select-none pointer-events-none drop-shadow-[0_2px_10px_rgba(0,0,0,0.28)]"
       />
     );
   }
 
   // 2. Tier 2: Native Rainmeter .ini Meter Visual Blueprint (for skins in library not yet loaded on desktop)
+  // Rendered at 1:1 blueprint dimensions with `overflow-visible` & `shrink-0` so text/strokes NEVER clip!
   if (blueprint && blueprint.meters.length > 0) {
     const bpW = Math.max(24, blueprint.width || boxW);
     const bpH = Math.max(16, blueprint.height || boxH);
-    const sx = boxW / bpW;
-    const sy = boxH / bpH;
-    const fit = Math.min(sx, sy);
 
     return (
       <div
-        className="relative select-none pointer-events-none overflow-hidden"
+        className="relative shrink-0 select-none pointer-events-none overflow-visible"
         style={{
           width: `${bpW}px`,
           height: `${bpH}px`,
-          transform: `scale(${fit})`,
-          transformOrigin: 'center center',
           backgroundColor:
             blueprint.solidColor && blueprint.solidColor !== 'transparent'
               ? blueprint.solidColor
@@ -116,7 +137,8 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
                   top: `${m.y}px`,
                   width: `${m.w}px`,
                   height: `${m.h}px`,
-                  backgroundColor: cfg.tintWithAccent && m.color !== 'transparent' ? `${accentColor}33` : m.color,
+                  backgroundColor:
+                    cfg.tintWithAccent && m.color !== 'transparent' ? `${accentColor}33` : m.color,
                   borderRadius: m.shapeKind === 'ellipse' ? '9999px' : `${m.cornerRadius}px`,
                   border:
                     m.strokeWidth > 0
@@ -146,7 +168,7 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
                     src={imgUrl}
                     alt=""
                     draggable={false}
-                    className="w-full h-full object-contain"
+                    className="w-full h-full object-contain max-w-none"
                   />
                 )}
               </div>
@@ -188,6 +210,7 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
                 key={idx}
                 width={m.w}
                 height={m.h}
+                className="overflow-visible"
                 style={{ position: 'absolute', left: `${m.x}px`, top: `${m.y}px` }}
               >
                 <circle
@@ -231,8 +254,8 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
                   textAlign: m.align as React.CSSProperties['textAlign'],
                   backgroundColor: m.bgColor !== 'transparent' ? m.bgColor : undefined,
                   whiteSpace: 'pre',
-                  lineHeight: 1.18,
-                  textShadow: '0 2px 10px rgba(0,0,0,0.45)',
+                  lineHeight: 1.2,
+                  textShadow: '0 2px 10px rgba(0,0,0,0.42)',
                 }}
               >
                 {m.text}
@@ -246,7 +269,7 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
     );
   }
 
-  // 3. Tier 3: Frameless Desktop Widget Archetype Renderer (clean transparent desktop skin look — never a plain debug box!)
+  // 3. Tier 3: Frameless Desktop Widget Archetype Renderer (clean transparent desktop skin look)
   const lower = `${cfg.configName} ${cfg.iniFile} ${cfg.label}`.toLowerCase();
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
@@ -261,7 +284,7 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
   ) {
     const bars = [0.28, 0.54, 0.82, 0.46, 0.92, 0.68, 0.38, 0.76, 0.95, 0.58, 0.41, 0.72, 0.52, 0.31];
     return (
-      <div className="w-full h-full flex items-end justify-between gap-1 px-2 py-1 select-none pointer-events-none drop-shadow-[0_3px_12px_rgba(0,0,0,0.45)]">
+      <div className="w-full h-full shrink-0 flex items-end justify-between gap-1 px-2 py-1 select-none pointer-events-none drop-shadow-[0_3px_12px_rgba(0,0,0,0.45)]">
         {bars.map((v, i) => (
           <div
             key={i}
@@ -280,7 +303,7 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
   if (lower.includes('clock') || lower.includes('time') || lower.includes('date')) {
     return (
       <div
-        className="w-full h-full flex flex-col items-center justify-center select-none pointer-events-none drop-shadow-[0_4px_18px_rgba(0,0,0,0.52)]"
+        className="shrink-0 px-2 py-1 flex flex-col items-center justify-center whitespace-nowrap select-none pointer-events-none drop-shadow-[0_4px_18px_rgba(0,0,0,0.52)]"
         style={{ color: skinColor }}
       >
         <div className="text-[30px] font-bold tracking-tight leading-none">
@@ -304,7 +327,7 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
   ) {
     return (
       <div
-        className="w-full h-full flex items-center gap-3 px-3 select-none pointer-events-none drop-shadow-[0_4px_16px_rgba(0,0,0,0.5)]"
+        className="min-w-[220px] shrink-0 flex items-center gap-3 px-3 py-1.5 select-none pointer-events-none drop-shadow-[0_4px_16px_rgba(0,0,0,0.5)]"
         style={{ color: skinColor }}
       >
         <div
@@ -314,8 +337,8 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
           <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: accentColor }} />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="text-[11.5px] font-bold tracking-wide truncate">Now Playing</div>
-          <div className="text-[9.5px] opacity-75 truncate">{cfg.label}</div>
+          <div className="text-[11.5px] font-bold tracking-wide whitespace-nowrap">Now Playing</div>
+          <div className="text-[9.5px] opacity-75 whitespace-nowrap">{cfg.label}</div>
           <div className="mt-1.5 h-[2px] w-full bg-white/20 rounded-full overflow-hidden">
             <div className="h-full w-1/2 rounded-full" style={{ backgroundColor: accentColor }} />
           </div>
@@ -332,47 +355,47 @@ export const RainmeterSkinRenderer: React.FC<RainmeterSkinRendererProps> = ({
   ) {
     return (
       <div
-        className="w-full h-full rounded-xl px-3.5 flex items-center justify-between border border-white/15 backdrop-blur-md select-none pointer-events-none shadow-lg"
+        className="min-w-[200px] h-full shrink-0 rounded-xl px-3.5 flex items-center justify-between gap-3 border border-white/15 backdrop-blur-md select-none pointer-events-none shadow-lg"
         style={{ backgroundColor: 'rgba(14, 17, 16, 0.52)', color: skinColor }}
       >
-        <span className="text-[10.5px] font-semibold tracking-wider uppercase truncate">
+        <span className="text-[10.5px] font-semibold tracking-wider uppercase whitespace-nowrap">
           {cfg.label.split('·')[0].trim()}
         </span>
-        <span className="text-[10px] font-mono" style={{ color: accentColor }}>
+        <span className="text-[10px] font-mono whitespace-nowrap" style={{ color: accentColor }}>
           {hh}:{mm}
         </span>
       </div>
     );
   }
 
-  // Sleek translucent glass Rainmeter desktop widget card (clean widget look, no raw debug coordinates!)
+  // Frameless floating desktop text badge (no dark rectangular box!)
   const parts = cfg.configName.split('\\').filter(Boolean);
   const suiteTitle = parts[0] || cfg.label;
   const variantTitle = parts.slice(1).join(' · ') || cfg.iniFile.replace(/\.ini$/i, '');
 
   return (
     <div
-      className="w-full h-full px-3.5 py-2.5 rounded-2xl border border-white/[0.14] backdrop-blur-md select-none pointer-events-none shadow-[0_8px_24px_rgba(0,0,0,0.35)] flex items-center justify-between gap-2.5 overflow-hidden"
+      className="shrink-0 px-3 py-2 rounded-xl border border-white/[0.12] backdrop-blur-sm select-none pointer-events-none flex items-center gap-2.5 whitespace-nowrap"
       style={{
-        background: 'linear-gradient(145deg, rgba(22, 26, 24, 0.48), rgba(10, 13, 12, 0.36))',
+        background: 'rgba(16, 20, 18, 0.28)',
         color: skinColor,
       }}
     >
-      <div className="min-w-0">
+      <div
+        className="w-1.5 h-6 rounded-full shrink-0 opacity-90"
+        style={{ backgroundColor: accentColor }}
+      />
+      <div>
         <div
-          className="text-[9px] font-mono uppercase tracking-[0.2em] opacity-75 truncate"
+          className="text-[8.5px] font-mono uppercase tracking-[0.18em] opacity-80"
           style={{ color: accentColor }}
         >
           {suiteTitle}
         </div>
-        <div className="text-[13px] font-semibold tracking-tight truncate leading-snug">
+        <div className="text-[12.5px] font-semibold tracking-tight leading-snug">
           {variantTitle}
         </div>
       </div>
-      <div
-        className="w-2 h-7 rounded-full shrink-0 opacity-85"
-        style={{ backgroundColor: accentColor }}
-      />
     </div>
   );
 };

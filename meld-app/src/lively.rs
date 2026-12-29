@@ -262,6 +262,13 @@ fn resolve_lively_media(folder: &Path, val: &Value) -> (String, Option<PathBuf>,
         }
     }
 
+    if let Some(fid) = folder.file_name().and_then(|s| s.to_str()) {
+        let live_png = crate::scanner::wall_cache_dir().join(format!("{}_live.png", fid));
+        if live_png.is_file() {
+            return ("image".into(), Some(live_png), thumb);
+        }
+    }
+
     let fallback_type = if wp_type == 7 || wp_type == 10 {
         "video"
     } else if wp_type == 11 || wp_type == 8 {

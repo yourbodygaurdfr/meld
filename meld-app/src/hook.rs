@@ -154,6 +154,10 @@ pub fn set_studio_hwnd(hwnd: HWND) {
     STUDIO_HWND.store(hwnd as isize, Ordering::Relaxed);
 }
 
+pub fn get_studio_hwnd() -> HWND {
+    STUDIO_HWND.load(Ordering::Relaxed) as HWND
+}
+
 #[inline]
 fn map_kbd_to_numpad_id(kb: &KBDLLHOOKSTRUCT) -> Option<u8> {
     let vk = kb.vkCode as u16;

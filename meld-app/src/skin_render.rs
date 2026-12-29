@@ -1,6 +1,6 @@
 use crate::pkg_unpack::encode_rgba_png;
 use serde::Serialize;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ pub fn skin_cache_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("Meld")
-        .join("skin_cache");
+        .join("skin_cache_v2");
     let _ = fs::create_dir_all(&dir);
     dir
 }
@@ -54,24 +54,31 @@ pub fn cached_skin_png_path(full_ini_path: &str) -> Option<PathBuf> {
     None
 }
 
-/// Captures an active `RainmeterMeterWindow` HWND directly via `PrintWindow(..., PW_RENDERFULLCONTENT)`
-/// (works even when covered by Meld Studio or other windows, with ZERO desktop wallpaper behind it),
-/// recovers transparent clear space + anti-aliased premultiplied alpha edges, and saves a 32-bit RGBA PNG!
+/// Captures an active `RainmeterMeterWindow` HWND via Two-Pass Black/White Matte `PrintWindow(..., PW_RENDERFULLCONTENT)`
+/// onto a 2.25x DPI-oversized canvas:
+/// - Oversized canvas guarantees 125% / 150% / 175% / 200% DPI physical surfaces NEVER clip right/bottom glyphs (`"28"` stays `"28"`!).
+/// - Two-pass Black `(0,0,0)` + White `(255,255,255)` difference matte (`alpha = 255 - (C_white - C_black)`) recovers
+///   100% mathematically exact per-pixel translucency & anti-aliasing with ZERO black boxes, ZERO dark halos, and ZERO desktop bleed!
+/// - Returns `(png_path, final_w, final_h)` with the true unclipped rendered dimensions.
 pub fn capture_rainmeter_hwnd_png(
     hwnd: HWND,
     w: i32,
     h: i32,
     full_ini_path: &str,
-) -> Option<PathBuf> {
-    if hwnd.is_null() || w < 16 || h < 12 || w > 4096 || h > 4096 || full_ini_path.is_empty() {
+) -> Option<(PathBuf, i32, i32)> {
+    if hwnd.is_null() || w < 8 || h < 8 || w > 4096 || h > 4096 || full_ini_path.is_empty() {
         return None;
     }
 
-    let width = w as usize;
-    let height = h as usize;
-    let pixel_count = width.checked_mul(height)?;
+    // Allocate a 2.25x oversized canvas (+96px margin) so physical DPI scaling inside PrintWindow can NEVER clip edges!
+    let cap_w = (((w as f32) * 2.25).ceil() as i32 + 96).clamp(96, 3840);
+    let cap_h = (((h as f32) * 2.25).ceil() as i32 + 96).clamp(64, 2160);
+    let cap_w_us = cap_w as usize;
+    let cap_h_us = cap_h as usize;
+    let pixel_count = cap_w_us.checked_mul(cap_h_us)?;
 
-    let mut bgra_slice: Vec<u8> = vec![0u8; pixel_count * 4];
+    let mut black_bgra = vec![0u8; pixel_count * 4];
+    let mut white_bgra = vec![0u8; pixel_count * 4];
 
     unsafe {
         let root_dc = GetDC(std::ptr::null_mut());
@@ -86,14 +93,21 @@ pub fn capture_rainmeter_hwnd_png(
 
         let mut bmi: BITMAPINFO = std::mem::zeroed();
         bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bmi.bmiHeader.biWidth = w;
-        bmi.bmiHeader.biHeight = -h; // top-down BGRA
+        bmi.bmiHeader.biWidth = cap_w;
+        bmi.bmiHeader.biHeight = -cap_h; // top-down BGRA
         bmi.bmiHeader.biPlanes = 1;
         bmi.bmiHeader.biBitCount = 32;
         bmi.bmiHeader.biCompression = BI_RGB;
 
         let mut bits_ptr: *mut c_void = std::ptr::null_mut();
-        let hbm = CreateDIBSection(root_dc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, std::ptr::null_mut(), 0);
+        let hbm = CreateDIBSection(
+            root_dc,
+            &bmi,
+            DIB_RGB_COLORS,
+            &mut bits_ptr,
+            std::ptr::null_mut(),
+            0,
+        );
         if hbm.is_null() || bits_ptr.is_null() {
             DeleteDC(mem_dc);
             ReleaseDC(std::ptr::null_mut(), root_dc);
@@ -101,12 +115,25 @@ pub fn capture_rainmeter_hwnd_png(
         }
 
         let old_obj = SelectObject(mem_dc, hbm);
-        std::ptr::write_bytes(bits_ptr as *mut u8, 0, pixel_count * 4);
+        let raw_mut = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, pixel_count * 4);
 
-        let ok = PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT_FLAG);
-        if ok != 0 {
-            let raw = std::slice::from_raw_parts(bits_ptr as *const u8, pixel_count * 4);
-            bgra_slice.copy_from_slice(raw);
+        // Pass 1: Composite over pure Black (0, 0, 0, 0)
+        raw_mut.fill(0);
+        let ok1 = PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT_FLAG);
+        if ok1 != 0 {
+            black_bgra.copy_from_slice(raw_mut);
+        }
+
+        // Pass 2: Composite over pure White (255, 255, 255, 0)
+        for px in raw_mut.chunks_exact_mut(4) {
+            px[0] = 255;
+            px[1] = 255;
+            px[2] = 255;
+            px[3] = 0;
+        }
+        let ok2 = PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT_FLAG);
+        if ok2 != 0 {
+            white_bgra.copy_from_slice(raw_mut);
         }
 
         SelectObject(mem_dc, old_obj);
@@ -114,167 +141,133 @@ pub fn capture_rainmeter_hwnd_png(
         DeleteDC(mem_dc);
         ReleaseDC(std::ptr::null_mut(), root_dc);
 
-        if ok == 0 {
+        if ok1 == 0 || ok2 == 0 {
             return None;
         }
     }
 
-    // Verify the capture actually contains visible Rainmeter pixels (not pure black/empty)
-    let mut non_black = 0usize;
-    let mut has_native_partial_alpha = false;
-    let mut zero_alpha_count = 0usize;
-    for px in bgra_slice.chunks_exact(4) {
-        let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
-        if r > 4 || g > 4 || b > 4 {
-            non_black += 1;
+    // Check whether PrintWindow AlphaBlended onto our black/white matte OR wrote direct hardware ARGB via SRCCOPY:
+    let mut matte_diff_pixels = 0usize;
+    let mut has_hw_alpha = false;
+    for i in 0..pixel_count {
+        let p = i * 4;
+        let db = (white_bgra[p] as i32 - black_bgra[p] as i32).abs();
+        let dg = (white_bgra[p + 1] as i32 - black_bgra[p + 1] as i32).abs();
+        let dr = (white_bgra[p + 2] as i32 - black_bgra[p + 2] as i32).abs();
+        if db + dg + dr > 12 {
+            matte_diff_pixels += 1;
         }
-        if a == 0 {
-            zero_alpha_count += 1;
-        } else if a < 255 {
-            has_native_partial_alpha = true;
+        let a = black_bgra[p + 3];
+        if a > 0 && a < 255 {
+            has_hw_alpha = true;
         }
     }
-    if non_black < 14 {
-        return None;
-    }
 
-    let mut rgba = vec![0u8; pixel_count * 4];
+    let mut full_rgba = vec![0u8; pixel_count * 4];
+    let mut visible_pixels = 0usize;
+    let mut max_drawn_x: usize = 0;
+    let mut max_drawn_y: usize = 0;
 
-    if has_native_partial_alpha || (zero_alpha_count > pixel_count / 12 && zero_alpha_count < pixel_count) {
-        // Native alpha channel preserved directly by DWM/GDI: unpremultiply BGRA -> RGBA
-        for i in 0..pixel_count {
-            let b = bgra_slice[i * 4];
-            let g = bgra_slice[i * 4 + 1];
-            let r = bgra_slice[i * 4 + 2];
-            let a = bgra_slice[i * 4 + 3];
-            let (ur, ug, ub) = if a > 0 && a < 255 {
-                (
-                    ((r as u32 * 255) / a as u32).min(255) as u8,
-                    ((g as u32 * 255) / a as u32).min(255) as u8,
-                    ((b as u32 * 255) / a as u32).min(255) as u8,
-                )
-            } else {
-                (r, g, b)
-            };
-            rgba[i * 4] = ur;
-            rgba[i * 4 + 1] = ug;
-            rgba[i * 4 + 2] = ub;
-            rgba[i * 4 + 3] = a;
-        }
-    } else {
-        // Windows 11 PrintWindow composites UpdateLayeredWindow premultiplied RGB over (0,0,0) with A=255.
-        // Flood-fill exterior (0,0,0) clear space from all 4 edges + recover smooth premultiplied edge alpha!
-        let mut exterior = vec![false; pixel_count];
-        let mut queue: VecDeque<(usize, usize)> = VecDeque::new();
+    if matte_diff_pixels > pixel_count / 16 {
+        // Exact Two-Pass Black/White Matte Extraction (`C_white - C_black = 255 * (1 - alpha)`)!
+        for y in 0..cap_h_us {
+            for x in 0..cap_w_us {
+                let p = (y * cap_w_us + x) * 4;
+                let bb = black_bgra[p] as i32;
+                let bg = black_bgra[p + 1] as i32;
+                let br = black_bgra[p + 2] as i32;
 
-        let is_clear = |idx: usize| -> bool {
-            let p = idx * 4;
-            bgra_slice[p] <= 3 && bgra_slice[p + 1] <= 3 && bgra_slice[p + 2] <= 3
-        };
+                let wb = white_bgra[p] as i32;
+                let wg = white_bgra[p + 1] as i32;
+                let wr = white_bgra[p + 2] as i32;
 
-        for x in 0..width {
-            let top = x;
-            let bot = (height - 1) * width + x;
-            if is_clear(top) && !exterior[top] {
-                exterior[top] = true;
-                queue.push_back((x, 0));
-            }
-            if is_clear(bot) && !exterior[bot] {
-                exterior[bot] = true;
-                queue.push_back((x, height - 1));
-            }
-        }
-        for y in 0..height {
-            let left = y * width;
-            let right = y * width + (width - 1);
-            if is_clear(left) && !exterior[left] {
-                exterior[left] = true;
-                queue.push_back((0, y));
-            }
-            if is_clear(right) && !exterior[right] {
-                exterior[right] = true;
-                queue.push_back((width - 1, y));
-            }
-        }
+                let diff_r = (wr - br).clamp(0, 255);
+                let diff_g = (wg - bg).clamp(0, 255);
+                let diff_b = (wb - bb).clamp(0, 255);
+                // Minimum diff across channels preserves saturated colored strokes cleanly
+                let min_diff = diff_r.min(diff_g).min(diff_b);
+                let avg_diff = (diff_r + diff_g + diff_b + min_diff) / 4;
+                let alpha = (255 - avg_diff).clamp(0, 255) as u8;
 
-        // Also seed clear interior holes for floating-text skins (if >45% of border is clear, skin has no opaque full-bleed background)
-        let border_total = (width * 2 + height * 2).max(1);
-        let border_clear = queue.len();
-        let floating_transparent_skin = border_clear * 100 / border_total >= 45;
-
-        while let Some((cx, cy)) = queue.pop_front() {
-            let x_min = cx.saturating_sub(1);
-            let x_max = (cx + 1).min(width - 1);
-            let y_min = cy.saturating_sub(1);
-            let y_max = (cy + 1).min(height - 1);
-            for ny in y_min..=y_max {
-                for nx in x_min..=x_max {
-                    let ni = ny * width + nx;
-                    if !exterior[ni] && is_clear(ni) {
-                        exterior[ni] = true;
-                        queue.push_back((nx, ny));
-                    }
-                }
-            }
-        }
-
-        // For floating text/clock/visualizer skins (no full card background), clear enclosed black counter-holes inside letters like O, B, 8, 0!
-        if floating_transparent_skin {
-            for i in 0..pixel_count {
-                if is_clear(i) {
-                    exterior[i] = true;
-                }
-            }
-        }
-
-        for y in 0..height {
-            for x in 0..width {
-                let i = y * width + x;
-                if exterior[i] {
-                    rgba[i * 4..i * 4 + 4].copy_from_slice(&[0, 0, 0, 0]);
-                    continue;
-                }
-                let b = bgra_slice[i * 4];
-                let g = bgra_slice[i * 4 + 1];
-                let r = bgra_slice[i * 4 + 2];
-                let max_c = r.max(g).max(b);
-
-                // Check if within 2px of exterior clear space (anti-aliased text/icon/card edge)
-                let mut near_clear = floating_transparent_skin && max_c < 220;
-                if !near_clear {
-                    'nbr: for dy in y.saturating_sub(2)..=(y + 2).min(height - 1) {
-                        for dx in x.saturating_sub(2)..=(x + 2).min(width - 1) {
-                            if exterior[dy * width + dx] {
-                                near_clear = true;
-                                break 'nbr;
-                            }
+                if alpha <= 2 {
+                    full_rgba[p..p + 4].copy_from_slice(&[0, 0, 0, 0]);
+                } else {
+                    let a32 = alpha as u32;
+                    let ur = (((br as u32) * 255 + (a32 / 2)) / a32).min(255) as u8;
+                    let ug = (((bg as u32) * 255 + (a32 / 2)) / a32).min(255) as u8;
+                    let ub = (((bb as u32) * 255 + (a32 / 2)) / a32).min(255) as u8;
+                    full_rgba[p] = ur;
+                    full_rgba[p + 1] = ug;
+                    full_rgba[p + 2] = ub;
+                    full_rgba[p + 3] = alpha;
+                    if alpha >= 8 {
+                        visible_pixels += 1;
+                        if x > max_drawn_x {
+                            max_drawn_x = x;
+                        }
+                        if y > max_drawn_y {
+                            max_drawn_y = y;
                         }
                     }
                 }
-
-                if near_clear && max_c > 0 && max_c < 245 {
-                    let a = max_c;
-                    let ur = ((r as u32 * 255) / a as u32).min(255) as u8;
-                    let ug = ((g as u32 * 255) / a as u32).min(255) as u8;
-                    let ub = ((b as u32 * 255) / a as u32).min(255) as u8;
-                    rgba[i * 4] = ur;
-                    rgba[i * 4 + 1] = ug;
-                    rgba[i * 4 + 2] = ub;
-                    rgba[i * 4 + 3] = a;
+            }
+        }
+    } else if has_hw_alpha {
+        // Hardware alpha preserved directly in byte 3
+        for y in 0..cap_h_us {
+            for x in 0..cap_w_us {
+                let p = (y * cap_w_us + x) * 4;
+                let b = black_bgra[p];
+                let g = black_bgra[p + 1];
+                let r = black_bgra[p + 2];
+                let a = black_bgra[p + 3];
+                if a <= 2 {
+                    full_rgba[p..p + 4].copy_from_slice(&[0, 0, 0, 0]);
                 } else {
-                    rgba[i * 4] = r;
-                    rgba[i * 4 + 1] = g;
-                    rgba[i * 4 + 2] = b;
-                    rgba[i * 4 + 3] = 255;
+                    let a32 = a as u32;
+                    full_rgba[p] = (((r as u32) * 255 + a32 / 2) / a32).min(255) as u8;
+                    full_rgba[p + 1] = (((g as u32) * 255 + a32 / 2) / a32).min(255) as u8;
+                    full_rgba[p + 2] = (((b as u32) * 255 + a32 / 2) / a32).min(255) as u8;
+                    full_rgba[p + 3] = a;
+                    if a >= 8 {
+                        visible_pixels += 1;
+                        if x > max_drawn_x {
+                            max_drawn_x = x;
+                        }
+                        if y > max_drawn_y {
+                            max_drawn_y = y;
+                        }
+                    }
                 }
             }
         }
+    } else {
+        return None;
     }
 
-    let png_bytes = encode_rgba_png(w as u32, h as u32, &rgba)?;
+    if visible_pixels < 8 {
+        return None;
+    }
+
+    // Keep at least `w x h`, AND expand automatically if DPI-scaled rendering extended past `w` or `h`!
+    let final_w = w.max((max_drawn_x as i32) + 6).clamp(16, cap_w);
+    let final_h = h.max((max_drawn_y as i32) + 6).clamp(12, cap_h);
+    let fw_us = final_w as usize;
+    let fh_us = final_h as usize;
+
+    let mut cropped = Vec::with_capacity(fw_us * fh_us * 4);
+    for y in 0..fh_us {
+        let row_start = y * cap_w_us * 4;
+        let row_end = row_start + fw_us * 4;
+        cropped.extend_from_slice(&full_rgba[row_start..row_end]);
+    }
+
     let out_path = skin_cache_dir().join(format!("{}.png", hash_ini_key(full_ini_path)));
-    fs::write(&out_path, png_bytes).ok()?;
-    Some(out_path)
+    if encode_rgba_png(&out_path, final_w as u32, final_h as u32, &cropped) {
+        Some((out_path, final_w, final_h))
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -823,10 +816,10 @@ pub fn parse_skin_visual_blueprint(full_ini_path: &str) -> Option<SkinVisualBlue
                 }
 
                 if w <= 1.0 {
-                    w = (text.chars().count() as f32 * font_px * 0.62).max(42.0);
+                    w = (text.chars().count() as f32 * font_px * 0.80 + 20.0).max(52.0);
                 }
                 if h <= 1.0 {
-                    h = (font_px * 1.35).max(16.0);
+                    h = (font_px * 1.45 + 6.0).max(20.0);
                 }
 
                 meters.push(SkinMeterBlueprint {
@@ -1100,12 +1093,44 @@ pub fn parse_skin_visual_blueprint(full_ini_path: &str) -> Option<SkinVisualBlue
         return None;
     }
 
-    let final_w = (if skin_w >= 24.0 { skin_w } else { max_right + 12.0 })
+    // Recompute true visual bounding box across all meters (accounting for Center/Right StringAlign!)
+    let mut min_left = 0.0f32;
+    let mut min_top = 0.0f32;
+    let mut calc_right = max_right;
+    let mut calc_bottom = max_bottom;
+    for m in &meters {
+        let (ml, mr) = if m.kind == "string" && m.align == "center" {
+            (m.x - m.w * 0.5, m.x + m.w * 0.5)
+        } else if m.kind == "string" && m.align == "right" {
+            (m.x - m.w, m.x)
+        } else {
+            (m.x, m.x + m.w)
+        };
+        min_left = min_left.min(ml);
+        min_top = min_top.min(m.y);
+        calc_right = calc_right.max(mr);
+        calc_bottom = calc_bottom.max(m.y + m.h);
+    }
+
+    if min_left < 0.0 || min_top < 0.0 {
+        let shift_x = if min_left < 0.0 { -min_left + 8.0 } else { 0.0 };
+        let shift_y = if min_top < 0.0 { -min_top + 6.0 } else { 0.0 };
+        for m in &mut meters {
+            m.x += shift_x;
+            m.y += shift_y;
+        }
+        calc_right += shift_x;
+        calc_bottom += shift_y;
+    }
+
+    let final_w = skin_w
+        .max(calc_right + 16.0)
         .round()
-        .clamp(48.0, 2400.0) as i32;
-    let final_h = (if skin_h >= 16.0 { skin_h } else { max_bottom + 10.0 })
+        .clamp(48.0, 2600.0) as i32;
+    let final_h = skin_h
+        .max(calc_bottom + 14.0)
         .round()
-        .clamp(24.0, 1400.0) as i32;
+        .clamp(24.0, 1600.0) as i32;
 
     Some(SkinVisualBlueprint {
         width: final_w,

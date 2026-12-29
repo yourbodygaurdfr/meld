@@ -701,33 +701,35 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
     ...(nativeSys?.livelyWallpapers ?? []),
   ];
 
+  const normWinPath = (p?: string) => (p || '').trim().replace(/\//g, '\\').toLowerCase();
+  const isVideoFileExt = (p?: string) => /\.(mp4|webm|mov|m4v|mkv|avi)(\?|$)/i.test(p || '');
+
   const selectedNativeWp = allNativeWallpapersCombined.find(
-    (w) => w.projectJsonPath && w.projectJsonPath === editingTheme.wallpaperProjectPath
+    (w) =>
+      w.projectJsonPath &&
+      editingTheme.wallpaperProjectPath &&
+      normWinPath(w.projectJsonPath) === normWinPath(editingTheme.wallpaperProjectPath)
   );
 
-  // Prefer REAL wallpaper media (full-res .mp4/.webm video, unpacked scene.pkg widescreen texture, or clean child-HWND renderer capture)
-  // NEVER fall back to Wallpaper Engine's low-res `preview.gif`!
+  // Prefer REAL wallpaper media (full-res .mp4/.webm video, unpacked scene.pkg / materials/*.tex HD texture, or zero-clutter live GPU screenshot)
   const effectiveMediaPath =
-    selectedNativeWp?.realMediaPath || editingTheme.wallpaperRealMediaPath;
-  const effectiveMediaType =
-    selectedNativeWp?.mediaType || editingTheme.wallpaperMediaType || 'scene';
+    selectedNativeWp?.realMediaPath || editingTheme.wallpaperRealMediaPath || undefined;
+  const effectiveIsVideo =
+    (Boolean(effectiveMediaPath) && isVideoFileExt(effectiveMediaPath)) ||
+    (!effectiveMediaPath &&
+      editingTheme.wallpaperMediaType === 'video' &&
+      Boolean(editingTheme.customWallpaperUrl));
 
-  const previewVideoUrl =
-    effectiveMediaType === 'video'
-      ? getNativeMediaUrl(effectiveMediaPath, mediaBust) ||
-        (editingTheme.wallpaperMediaType === 'video' ? editingTheme.customWallpaperUrl : undefined)
-      : undefined;
+  const previewVideoUrl = effectiveIsVideo
+    ? getNativeMediaUrl(effectiveMediaPath, mediaBust) || editingTheme.customWallpaperUrl
+    : undefined;
 
-  const nonGifStaticThumb =
-    selectedNativeWp?.previewImagePath &&
-    !selectedNativeWp.previewImagePath.toLowerCase().endsWith('.gif')
-      ? getNativeThumbUrl(selectedNativeWp.previewImagePath)
-      : undefined;
+  const fallbackThumbUrl = selectedNativeWp?.previewImagePath
+    ? getNativeThumbUrl(selectedNativeWp.previewImagePath)
+    : undefined;
 
   const previewImageUrl = !previewVideoUrl
-    ? getNativeMediaUrl(effectiveMediaPath, mediaBust) ||
-      editingTheme.customWallpaperUrl ||
-      nonGifStaticThumb
+    ? getNativeMediaUrl(effectiveMediaPath, mediaBust) || editingTheme.customWallpaperUrl
     : undefined;
 
   const installedSkinCount = nativeSys?.discoveredSkins.length ?? 0;
@@ -1305,15 +1307,19 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                     </button>
                   )}
 
-                  {isNativeApp && selectedNativeWp && onCaptureRealWallpaperFrame && (
+                  {isNativeApp && onCaptureRealWallpaperFrame && (
                     <button
                       type="button"
-                      onClick={() => onCaptureRealWallpaperFrame(selectedNativeWp.workshopId)}
+                      onClick={() =>
+                        onCaptureRealWallpaperFrame(
+                          selectedNativeWp?.workshopId || 'desktop_current'
+                        )
+                      }
                       className="px-2.5 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-[10px] font-medium text-white/85 flex items-center gap-1 cursor-pointer"
-                      title="Capture a full uncropped physical-resolution snapshot directly from Wallpaper Engine's live desktop window"
+                      title="Take a 100% clean live wallpaper screenshot with Meld, foreground windows, taskbar, desktop icons & Rainmeter widgets hidden"
                     >
                       <Camera className="w-3 h-3" style={{ color: uiAccent }} />
-                      <span>Capture Live Wallpaper</span>
+                      <span>Capture Clean Wallpaper</span>
                     </button>
                   )}
 
@@ -1362,10 +1368,12 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                   speed={editingTheme.wallpaperSpeed}
                   customVideoUrl={previewVideoUrl}
                   customImageUrl={previewImageUrl}
+                  fallbackImageUrl={fallbackThumbUrl}
                   compact
                 />
                 <MondWidgetsLayer
                   theme={editingTheme}
+                  discoveredSkins={nativeSys?.discoveredSkins}
                   screenWidth={screenW}
                   screenHeight={screenH}
                   monitorOriginX={stageX}
@@ -1979,15 +1987,15 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                   {allWallpapers.map((wp) => {
                     const isReal = Boolean(wp.projectJsonPath);
                     const selected = isReal
-                      ? editingTheme.wallpaperProjectPath === wp.projectJsonPath
+                      ? normWinPath(editingTheme.wallpaperProjectPath) ===
+                        normWinPath(wp.projectJsonPath)
                       : !editingTheme.wallpaperProjectPath && editingTheme.wallpaperId === wp.id;
 
                     const realUrl = getNativeMediaUrl(wp.realMediaPath, mediaBust);
-                    const fallbackThumb =
-                      wp.previewImagePath && !wp.previewImagePath.toLowerCase().endsWith('.gif')
-                        ? getNativeThumbUrl(wp.previewImagePath)
-                        : undefined;
-                    const isVideo = wp.mediaType === 'video' && Boolean(realUrl);
+                    const fallbackThumb = wp.previewImagePath
+                      ? getNativeThumbUrl(wp.previewImagePath)
+                      : undefined;
+                    const isVideo = isVideoFileExt(wp.realMediaPath) && Boolean(realUrl);
 
                     return (
                       <button

@@ -259,7 +259,12 @@ export const App: React.FC = () => {
         if (logs) {
           logs.forEach((l) => appendLog('WALLPAPER', l));
         }
-        setTimeout(() => setMediaBust(Date.now()), 1100);
+        setTimeout(() => {
+          scanNativePc().then((sys) => {
+            if (sys) setNativeSys(sys);
+            setMediaBust(Date.now());
+          });
+        }, 1350);
         return;
       }
 
@@ -651,14 +656,29 @@ export const App: React.FC = () => {
 
   const handleCaptureWallpaperFrame = useCallback(
     async (workshopId: string) => {
-      const capturedPath = await captureNativeWallpaperFrame(workshopId);
+      const capturedPath = await captureNativeWallpaperFrame(workshopId || 'desktop_current', true);
       if (capturedPath) {
+        setThemes((prev) =>
+          prev.map((t) =>
+            t.id === selectedThemeId
+              ? {
+                  ...t,
+                  wallpaperRealMediaPath: capturedPath,
+                  wallpaperMediaType: /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(
+                    t.wallpaperRealMediaPath || ''
+                  )
+                    ? t.wallpaperMediaType
+                    : 'image',
+                }
+              : t
+          )
+        );
         setMediaBust(Date.now());
         await handleScanPc();
-        appendLog('WALLPAPER', `Captured live 16:9 desktop preview for #${workshopId}`);
+        appendLog('WALLPAPER', `Captured clean unobstructed live wallpaper (#${workshopId})`);
       }
     },
-    [handleScanPc, appendLog]
+    [handleScanPc, appendLog, selectedThemeId]
   );
 
   if (isNative) {

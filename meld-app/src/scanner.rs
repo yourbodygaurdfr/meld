@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{
     CloseHandle, BOOL, HWND, INVALID_HANDLE_VALUE, LPARAM, MAX_PATH, POINT, RECT,
 };
+use windows_sys::Win32::Graphics::Dwm::{DwmFlush, DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors,
     EnumDisplaySettingsW, GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromPoint,
@@ -23,9 +24,12 @@ use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFEC
 const DESKTOPVERTRES: i32 = 117;
 const DESKTOPHORZRES: i32 = 118;
 const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
+const WDA_NONE_AFFINITY: u32 = 0x0000_0000;
+const WDA_EXCLUDEFROMCAPTURE_AFFINITY: u32 = 0x0000_0011;
 #[link(name = "user32")]
 extern "system" {
     fn PrintWindow(hwnd: HWND, hdcblt: *mut c_void, nflags: u32) -> i32;
+    fn SetWindowDisplayAffinity(hwnd: HWND, dwaffinity: u32) -> i32;
 }
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -35,12 +39,14 @@ use windows_sys::Win32::System::Registry::{
     KEY_READ, REG_EXPAND_SZ, REG_SZ,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetSystemMetrics,
-    GetWindowRect, GetWindowTextW, IsWindowVisible, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    EnumChildWindows, EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos,
+    GetSystemMetrics, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SetForegroundWindow, ShowWindow, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
+    SW_SHOWNOACTIVATE,
 };
 
 pub fn wide_null(s: &str) -> Vec<u16> {
@@ -245,7 +251,7 @@ pub fn detect_rainmeter_exe(override_path: Option<&str>) -> Option<PathBuf> {
 }
 
 pub fn wall_cache_dir() -> PathBuf {
-    crate::pkg_unpack::wall_cache_v2_dir()
+    crate::pkg_unpack::wall_cache_v3_dir()
 }
 
 /// Reads Wallpaper Engine's own `config.json` (`selectedwallpapers.Monitor0.file`) to find
@@ -448,10 +454,156 @@ fn fallback_windows_static_wallpaper() -> Option<PathBuf> {
     None
 }
 
-/// Captures strictly the child wallpaper renderer surface (`Progman` / `WorkerW` wallpaper host windows ONLY)
-/// via `PrintWindow(..., PW_RENDERFULLCONTENT)` — NEVER `BitBlt(root_dc)`!
-/// Guarantees open foreground apps (Meld Studio, File Explorer, browsers) and Rainmeter widgets NEVER appear in the preview!
+struct DesktopCaptureScanCtx {
+    meld_pid: u32,
+    mon_w: i32,
+    mon_h: i32,
+    meld_hwnds: Vec<HWND>,
+    overlay_hwnds: Vec<HWND>,
+    app_occluders: Vec<HWND>,
+}
+
+unsafe extern "system" fn classify_top_windows_for_clean_capture(
+    hwnd: HWND,
+    lparam: LPARAM,
+) -> BOOL {
+    let ctx = &mut *(lparam as *mut DesktopCaptureScanCtx);
+    if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+        return 1;
+    }
+
+    let mut cloaked: u32 = 0;
+    if DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_CLOAKED as u32,
+        &mut cloaked as *mut u32 as *mut c_void,
+        4,
+    ) == 0
+        && cloaked != 0
+    {
+        return 1;
+    }
+
+    let mut rc: RECT = std::mem::zeroed();
+    if GetWindowRect(hwnd, &mut rc) == 0 {
+        return 1;
+    }
+    let w = rc.right - rc.left;
+    let h = rc.bottom - rc.top;
+    if w < 16 || h < 12 {
+        return 1;
+    }
+    // Ignore windows completely off the target monitor
+    if rc.right <= 4 || rc.bottom <= 4 || rc.left >= ctx.mon_w - 4 || rc.top >= ctx.mon_h - 4 {
+        return 1;
+    }
+
+    let mut pid: u32 = 0;
+    let _ = GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid == ctx.meld_pid {
+        ctx.meld_hwnds.push(hwnd);
+        return 1;
+    }
+
+    let mut cls_buf = [0u16; 96];
+    let clen = GetClassNameW(hwnd, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
+    let cls = if clen > 0 {
+        String::from_utf16_lossy(&cls_buf[..clen as usize])
+    } else {
+        String::new()
+    };
+
+    // Desktop wallpaper hosts themselves — keep visible!
+    if cls == "Progman" || cls == "WorkerW" || cls == "WPEngine" || cls == "UI32" {
+        return 1;
+    }
+
+    // Desktop widgets, taskbars, and lyrics overlays that can be cleanly hidden for 1 frame (~16ms)
+    if cls == "RainmeterMeterWindow"
+        || cls == "Shell_TrayWnd"
+        || cls == "SecondaryTrayWnd"
+        || cls == "NotifyIconOverflowWindow"
+    {
+        ctx.overlay_hwnds.push(hwnd);
+        return 1;
+    }
+
+    // Check process executable name to allow wallpaper renderers (wallpaper32/64, Lively, mpv) & hide Weyv overlay
+    if pid != 0 {
+        let hproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if !hproc.is_null() {
+            let mut img_buf = [0u16; MAX_PATH as usize];
+            let mut sz = img_buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(hproc, 0, img_buf.as_mut_ptr(), &mut sz);
+            let _ = CloseHandle(hproc);
+            if ok != 0 && sz > 0 {
+                let exe_lower = String::from_utf16_lossy(&img_buf[..sz as usize]).to_ascii_lowercase();
+                if exe_lower.contains("wallpaper32")
+                    || exe_lower.contains("wallpaper64")
+                    || exe_lower.contains("webwallpaper")
+                    || exe_lower.contains("lively")
+                    || exe_lower.contains("mpv.exe")
+                {
+                    return 1;
+                }
+                if exe_lower.contains("weyv") || exe_lower.contains("rainmeter") {
+                    ctx.overlay_hwnds.push(hwnd);
+                    return 1;
+                }
+            }
+        }
+    }
+
+    // Ignore tiny 1px helper/IME/cursor windows
+    if w >= 80 && h >= 60 {
+        ctx.app_occluders.push(hwnd);
+    }
+    1
+}
+
+unsafe fn find_desktop_icon_defviews() -> Vec<HWND> {
+    let mut out = Vec::new();
+    let def_cls = wide_null("SHELLDLL_DefView");
+    let prog_cls = wide_null("Progman");
+    let prog = FindWindowW(prog_cls.as_ptr(), std::ptr::null());
+    if !prog.is_null() {
+        let dv = FindWindowExW(prog, std::ptr::null_mut(), def_cls.as_ptr(), std::ptr::null());
+        if !dv.is_null() && IsWindowVisible(dv) != 0 {
+            out.push(dv);
+        }
+    }
+    let w_cls = wide_null("WorkerW");
+    let mut w_hwnd: HWND = std::ptr::null_mut();
+    loop {
+        w_hwnd = FindWindowExW(std::ptr::null_mut(), w_hwnd, w_cls.as_ptr(), std::ptr::null());
+        if w_hwnd.is_null() {
+            break;
+        }
+        let dv = FindWindowExW(w_hwnd, std::ptr::null_mut(), def_cls.as_ptr(), std::ptr::null());
+        if !dv.is_null() && IsWindowVisible(dv) != 0 {
+            out.push(dv);
+        }
+    }
+    out
+}
+
+/// Captures the live wallpaper cleanly with ZERO foreground windows, ZERO Meld UI, ZERO taskbar,
+/// ZERO desktop icons, and ZERO Rainmeter widgets in the way:
+/// 1) First attempts direct child-HWND `PrintWindow(..., PW_RENDERFULLCONTENT)` on Wallpaper Engine / Lively.
+/// 2) If `PrintWindow` returns black (D3D11 Flip-Model SwapChain, 3D Shader, Web wallpaper), falls back to a
+///    Zero-Clutter GPU Desktop Screenshot (`StretchBlt(GetDC(NULL))`):
+///    - Temporarily sets `WDA_EXCLUDEFROMCAPTURE` on Meld's own windows (zero flicker — Meld stays visible to user!).
+///    - Hides `RainmeterMeterWindow`, `SHELLDLL_DefView` (Desktop Icons), Taskbar, and Weyv Lyrics for ~1 frame (`DwmFlush`).
+///    - If `force_minimize_apps == false`, only runs when no third-party app occludes the monitor (e.g. Desktop focused or Meld over Desktop).
+///    - If `force_minimize_apps == true` (explicit user click on "Clean Screenshot"), briefly minimizes covering apps, snaps pure wallpaper, and restores them!
 pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
+    capture_clean_wallpaper_frame(workshop_or_key, false)
+}
+
+pub fn capture_clean_wallpaper_frame(
+    workshop_or_key: &str,
+    force_minimize_apps: bool,
+) -> Option<PathBuf> {
     let safe_key: String = workshop_or_key
         .chars()
         .map(|c| {
@@ -462,14 +614,9 @@ pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
             }
         })
         .collect();
-    let out_path = wall_cache_dir().join(format!("{}_renderer.bmp", safe_key));
+    let out_png_path = wall_cache_dir().join(format!("{}_live.png", safe_key));
 
     unsafe {
-        let candidates = collect_wallpaper_only_hwnds();
-        if candidates.is_empty() {
-            return fallback_windows_static_wallpaper();
-        }
-
         let root_dc = GetDC(std::ptr::null_mut());
         if root_dc.is_null() {
             return fallback_windows_static_wallpaper();
@@ -485,8 +632,9 @@ pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
             sh = dc_h;
         }
 
-        let dst_w = 1280i32;
+        let dst_w = 1600i32.min(sw.max(640));
         let dst_h = (((dst_w as f32) * (sh as f32) / (sw as f32)).round() as i32).clamp(360, 1080);
+        let dst_px_count = (dst_w as usize) * (dst_h as usize);
 
         let src_dc = CreateCompatibleDC(root_dc);
         let dst_dc = CreateCompatibleDC(root_dc);
@@ -495,9 +643,9 @@ pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: sw,
-                biHeight: sh,
+                biHeight: -sh, // top-down 32-bit BGRA
                 biPlanes: 1,
-                biBitCount: 24,
+                biBitCount: 32,
                 biCompression: BI_RGB,
                 ..std::mem::zeroed()
             },
@@ -513,17 +661,14 @@ pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
             0,
         );
 
-        let stride = ((dst_w * 3 + 3) & !3) as usize;
-        let img_bytes_len = stride * (dst_h as usize);
         let dst_bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: dst_w,
-                biHeight: dst_h,
+                biHeight: -dst_h, // top-down 32-bit BGRA
                 biPlanes: 1,
-                biBitCount: 24,
+                biBitCount: 32,
                 biCompression: BI_RGB,
-                biSizeImage: img_bytes_len as u32,
                 ..std::mem::zeroed()
             },
             ..std::mem::zeroed()
@@ -538,13 +683,34 @@ pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
             0,
         );
 
-        let mut ok = false;
+        let mut ok_saved = false;
+
+        let try_encode_dst_to_png = |dst_ptr: *const u8, dest: &Path| -> bool {
+            let raw = std::slice::from_raw_parts(dst_ptr, dst_px_count * 4);
+            let mut non_dark = 0usize;
+            for c in raw.chunks_exact(4).step_by(31) {
+                if c[0] > 12 || c[1] > 12 || c[2] > 12 {
+                    non_dark += 1;
+                }
+            }
+            if non_dark < 20 {
+                return false;
+            }
+            let mut rgba = Vec::with_capacity(dst_px_count * 4);
+            for c in raw.chunks_exact(4) {
+                rgba.extend_from_slice(&[c[2], c[1], c[0], 255]);
+            }
+            crate::pkg_unpack::encode_rgba_png(dest, dst_w as u32, dst_h as u32, &rgba)
+        };
+
         if !src_bm.is_null() && !dst_bm.is_null() && !src_bits.is_null() && !dst_bits.is_null() {
             let old_s = SelectObject(src_dc, src_bm as *mut c_void);
             let old_d = SelectObject(dst_dc, dst_bm as *mut c_void);
             SetStretchBltMode(dst_dc, HALFTONE as i32);
-            let src_bytes_len = (((sw * 3 + 3) & !3) as usize) * (sh as usize);
+            let src_bytes_len = (sw as usize) * (sh as usize) * 4;
 
+            // TIER A: Direct Child-HWND PrintWindow (works silently on GDI/non-flip renderers)
+            let candidates = collect_wallpaper_only_hwnds();
             for cand_hwnd in candidates {
                 let mut crc: RECT = std::mem::zeroed();
                 let _ = GetWindowRect(cand_hwnd, &mut crc);
@@ -553,32 +719,79 @@ pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
 
                 std::ptr::write_bytes(src_bits as *mut u8, 0, src_bytes_len);
                 if PrintWindow(cand_hwnd, src_dc, PW_RENDERFULLCONTENT) != 0 {
+                    std::ptr::write_bytes(dst_bits as *mut u8, 0, dst_px_count * 4);
                     let _ = StretchBlt(dst_dc, 0, 0, dst_w, dst_h, src_dc, 0, 0, cw, ch, SRCCOPY);
-                    let px = std::slice::from_raw_parts(dst_bits as *const u8, img_bytes_len);
-                    let non_dark_samples = px.iter().step_by(97).filter(|&&b| b > 14).count();
-                    if non_dark_samples >= 12 {
-                        let file_size = (14 + 40 + img_bytes_len) as u32;
-                        let mut bmp = Vec::with_capacity(file_size as usize);
-                        bmp.extend_from_slice(b"BM");
-                        bmp.extend_from_slice(&file_size.to_le_bytes());
-                        bmp.extend_from_slice(&0u32.to_le_bytes());
-                        bmp.extend_from_slice(&54u32.to_le_bytes());
-                        bmp.extend_from_slice(&40u32.to_le_bytes());
-                        bmp.extend_from_slice(&dst_w.to_le_bytes());
-                        bmp.extend_from_slice(&dst_h.to_le_bytes());
-                        bmp.extend_from_slice(&1u16.to_le_bytes());
-                        bmp.extend_from_slice(&24u16.to_le_bytes());
-                        bmp.extend_from_slice(&0u32.to_le_bytes());
-                        bmp.extend_from_slice(&(img_bytes_len as u32).to_le_bytes());
-                        bmp.extend_from_slice(&0i32.to_le_bytes());
-                        bmp.extend_from_slice(&0i32.to_le_bytes());
-                        bmp.extend_from_slice(&0u32.to_le_bytes());
-                        bmp.extend_from_slice(&0u32.to_le_bytes());
-                        bmp.extend_from_slice(px);
-                        if fs::write(&out_path, bmp).is_ok() {
-                            ok = true;
-                            break;
+                    if try_encode_dst_to_png(dst_bits as *const u8, &out_png_path) {
+                        ok_saved = true;
+                        break;
+                    }
+                }
+            }
+
+            // TIER B: Zero-Clutter GPU Desktop Screenshot (`StretchBlt(root_dc)`) when PrintWindow returned black!
+            if !ok_saved {
+                let mut scan_ctx = DesktopCaptureScanCtx {
+                    meld_pid: GetCurrentProcessId(),
+                    mon_w: sw,
+                    mon_h: sh,
+                    meld_hwnds: Vec::new(),
+                    overlay_hwnds: find_desktop_icon_defviews(),
+                    app_occluders: Vec::new(),
+                };
+                let studio = crate::hook::get_studio_hwnd();
+                if !studio.is_null() {
+                    scan_ctx.meld_hwnds.push(studio);
+                }
+                let _ = EnumWindows(
+                    Some(classify_top_windows_for_clean_capture),
+                    &mut scan_ctx as *mut DesktopCaptureScanCtx as LPARAM,
+                );
+
+                if scan_ctx.app_occluders.is_empty() || force_minimize_apps {
+                    // 1. Make Meld Studio & Meld popups 100% invisible to DWM screen capture (zero flicker!)
+                    for &mh in &scan_ctx.meld_hwnds {
+                        let _ = SetWindowDisplayAffinity(mh, WDA_EXCLUDEFROMCAPTURE_AFFINITY);
+                    }
+
+                    // 2. If user explicitly clicked "Clean Screenshot" with apps open behind Meld, minimize them briefly
+                    if force_minimize_apps && !scan_ctx.app_occluders.is_empty() {
+                        for &ah in &scan_ctx.app_occluders {
+                            let _ = ShowWindow(ah, SW_MINIMIZE);
                         }
+                        std::thread::sleep(std::time::Duration::from_millis(220));
+                    }
+
+                    // 3. Hide Rainmeter widgets, Desktop Icons (`SHELLDLL_DefView`), Taskbar & Weyv Lyrics for ~1 frame
+                    for &oh in &scan_ctx.overlay_hwnds {
+                        let _ = ShowWindow(oh, SW_HIDE);
+                    }
+
+                    let _ = DwmFlush();
+                    std::thread::sleep(std::time::Duration::from_millis(18));
+                    let _ = DwmFlush();
+
+                    // 4. Snap pure GPU-rendered live desktop wallpaper!
+                    std::ptr::write_bytes(dst_bits as *mut u8, 0, dst_px_count * 4);
+                    let _ = StretchBlt(dst_dc, 0, 0, dst_w, dst_h, root_dc, 0, 0, sw, sh, SRCCOPY);
+
+                    // 5. Immediately restore Desktop Icons, Taskbar, Rainmeter widgets, apps, and Meld capture affinity!
+                    for &oh in scan_ctx.overlay_hwnds.iter().rev() {
+                        let _ = ShowWindow(oh, SW_SHOWNOACTIVATE);
+                    }
+                    if force_minimize_apps && !scan_ctx.app_occluders.is_empty() {
+                        for &ah in scan_ctx.app_occluders.iter().rev() {
+                            let _ = ShowWindow(ah, SW_RESTORE);
+                        }
+                        if !studio.is_null() {
+                            let _ = SetForegroundWindow(studio);
+                        }
+                    }
+                    for &mh in &scan_ctx.meld_hwnds {
+                        let _ = SetWindowDisplayAffinity(mh, WDA_NONE_AFFINITY);
+                    }
+
+                    if try_encode_dst_to_png(dst_bits as *const u8, &out_png_path) {
+                        ok_saved = true;
                     }
                 }
             }
@@ -597,10 +810,10 @@ pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
         DeleteDC(dst_dc);
         ReleaseDC(std::ptr::null_mut(), root_dc);
 
-        if ok {
-            Some(out_path)
+        if ok_saved {
+            Some(out_png_path)
         } else {
-            fallback_windows_static_wallpaper()
+            None
         }
     }
 }
@@ -735,9 +948,10 @@ fn extract_scene_pkg_artwork(folder: &Path, folder_id: &str) -> Option<PathBuf> 
     None
 }
 
-/// Resolves the REAL wallpaper media (full-res video `.mp4`/`.webm`, real background image, unpacked `scene.pkg` video/texture, or clean renderer capture)
-/// so we NEVER rely on Wallpaper Engine's square `preview.gif` and NEVER capture open foreground windows!
+/// Resolves the REAL wallpaper media (full-res video `.mp4`/`.webm`, real background image, unpacked `scene.pkg` / `materials/*.tex` video or texture,
+/// or clean zero-clutter live screenshot) so foreground apps and Rainmeter widgets NEVER appear in the preview!
 pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str) -> (String, Option<PathBuf>) {
+    let live_png = wall_cache_dir().join(format!("{}_live.png", folder_id));
     let renderer_bmp = wall_cache_dir().join(format!("{}_renderer.bmp", folder_id));
 
     let main_file = val.get("file").and_then(|v| v.as_str()).unwrap_or("");
@@ -749,7 +963,12 @@ pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str)
 
     let is_video_ext = |s: &str| {
         let l = s.to_ascii_lowercase();
-        l.ends_with(".mp4") || l.ends_with(".webm") || l.ends_with(".mov") || l.ends_with(".m4v")
+        l.ends_with(".mp4")
+            || l.ends_with(".webm")
+            || l.ends_with(".mov")
+            || l.ends_with(".m4v")
+            || l.ends_with(".mkv")
+            || l.ends_with(".avi")
     };
     let is_img_ext = |s: &str| {
         let l = s.to_ascii_lowercase();
@@ -769,55 +988,33 @@ pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str)
     }
 
     // 2. Direct image file in project.json
-    if !main_file.is_empty() && is_img_ext(main_file) && !main_file.to_ascii_lowercase().starts_with("preview.") {
+    if !main_file.is_empty()
+        && is_img_ext(main_file)
+        && !main_file.to_ascii_lowercase().starts_with("preview.")
+    {
         let ip = folder.join(main_file);
         if ip.is_file() {
             return ("image".into(), Some(ip));
         }
     }
 
-    // 3. Check folder for any full-res .mp4 / .webm video or non-preview background image
-    if let Ok(entries) = fs::read_dir(folder) {
-        let mut largest_img: Option<(u64, PathBuf)> = None;
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if !p.is_file() {
-                continue;
-            }
-            let fname = entry.file_name().to_string_lossy().to_string();
-            let lower = fname.to_ascii_lowercase();
-            if lower.starts_with("preview.") {
-                continue;
-            }
-            if is_video_ext(&lower) {
-                return ("video".into(), Some(p));
-            }
-            if is_img_ext(&lower) {
-                let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                if sz > 60_000 && largest_img.as_ref().map(|(b, _)| sz > *b).unwrap_or(true) {
-                    largest_img = Some((sz, p));
-                }
-            }
-        }
-        if let Some((_, img_p)) = largest_img {
-            return ("image".into(), Some(img_p));
-        }
+    // 3. Unpack `scene.pkg` / `gifscene.pkg` / `*.mpkg` (`PKGV` + `TEXV0005` + `TEXB0001..0004` MP4/BC7/DXT1-5/RGBA)
+    //    AND scan loose `materials/*.tex`, `videos/*.mp4`, and subfolder backgrounds!
+    if let Some((pkg_mtype, pkg_media)) =
+        crate::pkg_unpack::unpack_wallpaper_folder_media(folder, folder_id)
+    {
+        let mapped = if pkg_mtype == "video" { "video" } else { "image" };
+        return (mapped.into(), Some(pkg_media));
     }
 
-    // 4. Unpack `scene.pkg` (`PKGV` + `TEXV0005` decoder) -> extracts embedded 4K `.mp4`/`.webm` video OR full-res base texture!
-    let pkg_file = folder.join("scene.pkg");
-    if pkg_file.is_file() {
-        if let Some((pkg_mtype, pkg_media)) =
-            crate::pkg_unpack::extract_scene_pkg_media(&pkg_file, folder_id)
-        {
-            return (pkg_mtype, Some(pkg_media));
-        }
-        if let Some(pkg_art) = extract_scene_pkg_artwork(folder, folder_id) {
-            return ("image".into(), Some(pkg_art));
-        }
+    if let Some(pkg_art) = extract_scene_pkg_artwork(folder, folder_id) {
+        return ("image".into(), Some(pkg_art));
     }
 
-    // 5. Clean child-HWND renderer snapshot (zero foreground windows, zero Rainmeter widgets)
+    // 4. Clean zero-clutter live wallpaper screenshot (`_live.png` or `_renderer.bmp`)
+    if live_png.is_file() {
+        return ("image".into(), Some(live_png));
+    }
     if renderer_bmp.is_file() {
         return ("image".into(), Some(renderer_bmp));
     }
@@ -858,7 +1055,7 @@ pub fn scan_wallpapers(we_exe: Option<&Path>, active_pj: Option<&Path>) -> Vec<D
         let Ok(entries) = fs::read_dir(&root) else {
             continue;
         };
-        for entry in entries.flatten().take(300) {
+        for entry in entries.flatten().take(1000) {
             let folder = entry.path();
             let pj = folder.join("project.json");
             if !pj.is_file() {
@@ -977,11 +1174,17 @@ fn enumerate_live_rainmeter_windows() -> (Vec<(PathBuf, i32, i32, i32, i32)>, Ve
             let ini_path = PathBuf::from(&full_ini_str);
             let mut rc: RECT = std::mem::zeroed();
             let _ = GetWindowRect(hwnd, &mut rc);
-            let w = (rc.right - rc.left).max(24);
-            let h = (rc.bottom - rc.top).max(16);
+            let w = (rc.right - rc.left).max(8);
+            let h = (rc.bottom - rc.top).max(8);
 
-            // Capture real transparent PNG render of this active Rainmeter widget!
-            let _ = crate::skin_render::capture_rainmeter_hwnd_png(hwnd, w, h, &full_ini_str);
+            // Capture real transparent PNG render of this active Rainmeter widget + true unclipped DPI surface size!
+            let (final_w, final_h) = if let Some((_png, fw, fh)) =
+                crate::skin_render::capture_rainmeter_hwnd_png(hwnd, w, h, &full_ini_str)
+            {
+                (fw, fh)
+            } else {
+                (w.max(24), h.max(16))
+            };
 
             // Deduce `...\Skins\` ancestor directory if present in path
             let mut anc = ini_path.parent();
@@ -1000,7 +1203,7 @@ fn enumerate_live_rainmeter_windows() -> (Vec<(PathBuf, i32, i32, i32, i32)>, Ve
                 anc = dir.parent();
             }
 
-            live.push((ini_path, rc.left, rc.top, w, h));
+            live.push((ini_path, rc.left, rc.top, final_w, final_h));
         }
     }
     (live, deduced_roots)

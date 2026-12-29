@@ -352,6 +352,22 @@ pub fn execute_theme_switch(cfg: &PersistedConfig, theme: &ThemePreset) -> Vec<S
                         );
                     });
                 }
+                let fid_lv = Path::new(&theme.wallpaper_project_path)
+                    .parent()
+                    .and_then(|f| f.file_name().map(|s| s.to_string_lossy().to_string()));
+                let cfg_lv = cfg.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1100));
+                    if let Some(ref fid) = fid_lv {
+                        let _ = capture_live_wallpaper_bmp(fid);
+                    }
+                    let custom_skins = if cfg_lv.settings.custom_skins_dir.is_empty() {
+                        None
+                    } else {
+                        Some(cfg_lv.settings.custom_skins_dir.as_str())
+                    };
+                    let _ = crate::scanner::capture_live_rainmeter_skins(custom_skins, None);
+                });
                 logs.push(format!(
                     "Lively.exe setwp --file \"{}\"",
                     theme.wallpaper_project_path
@@ -400,9 +416,9 @@ pub fn execute_theme_switch(cfg: &PersistedConfig, theme: &ThemePreset) -> Vec<S
                 let had_live_bmp_already = fid_opt
                     .as_ref()
                     .map(|fid| {
-                        crate::scanner::wall_cache_dir()
-                            .join(format!("{}_renderer.bmp", fid))
-                            .is_file()
+                        let dir = crate::scanner::wall_cache_dir();
+                        dir.join(format!("{}_live.png", fid)).is_file()
+                            || dir.join(format!("{}_renderer.bmp", fid)).is_file()
                     })
                     .unwrap_or(false);
                 let mode_lower = theme.weyv_color_mode.trim().to_ascii_lowercase();

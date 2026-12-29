@@ -124,13 +124,16 @@ export async function runNativeRainmeterAction(payload: {
   }
 }
 
-export async function captureNativeWallpaperFrame(workshopId: string): Promise<string | null> {
+export async function captureNativeWallpaperFrame(
+  workshopId: string,
+  forceClean = false
+): Promise<string | null> {
   if (!isRunningInNativeExe()) return null;
   try {
     const res = await fetch('/api/capture-wallpaper-frame', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workshopId }),
+      body: JSON.stringify({ workshopId, forceClean }),
     });
     if (!res.ok) return null;
     const data = await res.json();

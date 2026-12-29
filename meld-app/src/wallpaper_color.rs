@@ -481,10 +481,12 @@ pub fn resolve_wallpaper_singular_color(
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
                 if !fid.is_empty() {
-                    let live_bmp = wall_cache_dir().join(format!("{}_live.bmp", fid));
-                    if live_bmp.is_file() {
-                        if let Some(c) = extract_color_from_image_cached(&live_bmp) {
-                            return c;
+                    for suffix in ["_live.png", "_renderer.bmp", "_live.bmp"] {
+                        let live_img = wall_cache_dir().join(format!("{}{}", fid, suffix));
+                        if live_img.is_file() {
+                            if let Some(c) = extract_color_from_image_cached(&live_img) {
+                                return c;
+                            }
                         }
                     }
                 }

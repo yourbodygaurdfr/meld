@@ -6,8 +6,8 @@ use crate::hook::sync_hook_from_config;
 use crate::models::{FeatureSettings, PersistedConfig, ThemePreset};
 use crate::osd::show_theme_osd;
 use crate::scanner::{
-    build_system_info, capture_active_desktop_snapshot, capture_live_rainmeter_skins,
-    capture_live_wallpaper_bmp, detect_rainmeter_exe,
+    build_system_info, capture_active_desktop_snapshot, capture_clean_wallpaper_frame,
+    capture_live_rainmeter_skins, detect_rainmeter_exe,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -74,6 +74,8 @@ struct RainmeterActionPayload {
 #[serde(rename_all = "camelCase")]
 struct CaptureFramePayload {
     workshop_id: String,
+    #[serde(default)]
+    force_clean: bool,
 }
 
 #[derive(Deserialize)]
@@ -255,16 +257,25 @@ fn stream_local_media_file(mut stream: TcpStream, file_path: &str, range_header:
         }
     }
 
-    // Standard full response (capped safely at 32 MB if non-ranged)
-    let read_len = (total_len as usize).min(32 * 1024 * 1024);
-    let mut buf = vec![0u8; read_len];
-    let n = file.read(&mut buf).unwrap_or(0);
+    // Stream complete file in 128 KB chunks without any 32 MB truncation cap!
     let hdr = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
-        ct, n
+        ct, total_len
     );
-    let _ = stream.write_all(hdr.as_bytes());
-    let _ = stream.write_all(&buf[..n]);
+    if stream.write_all(hdr.as_bytes()).is_err() {
+        return;
+    }
+    let mut chunk = vec![0u8; 131_072];
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if stream.write_all(&chunk[..n]).is_err() {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 fn handle_http_conn(
@@ -358,8 +369,44 @@ fn handle_http_conn(
             );
         }
         ("GET", "/api/state") => {
-            let cfg = shared_cfg.lock().unwrap().clone();
+            let mut cfg = shared_cfg.lock().unwrap().clone();
             let sys = build_system_info(&cfg);
+
+            // Auto-heal any stale/deleted `wallpaper_real_media_path` entries in saved themes!
+            let mut repaired = false;
+            for t in &mut cfg.themes {
+                let stale = !t.wallpaper_real_media_path.is_empty()
+                    && !std::path::Path::new(&t.wallpaper_real_media_path).is_file();
+                if stale || t.wallpaper_real_media_path.is_empty() {
+                    let matched = sys
+                        .discovered_wallpapers
+                        .iter()
+                        .chain(sys.lively_wallpapers.iter())
+                        .find(|w| {
+                            w.project_json_path
+                                .as_deref()
+                                .map(|p| p.eq_ignore_ascii_case(&t.wallpaper_project_path))
+                                .unwrap_or(false)
+                        });
+                    if let Some(mw) = matched {
+                        let next_media = mw.real_media_path.clone().unwrap_or_default();
+                        if t.wallpaper_real_media_path != next_media {
+                            t.wallpaper_real_media_path = next_media;
+                            t.wallpaper_media_type = mw.media_type.clone();
+                            repaired = true;
+                        }
+                    } else if stale {
+                        t.wallpaper_real_media_path.clear();
+                        repaired = true;
+                    }
+                }
+            }
+            if repaired {
+                let mut guard = shared_cfg.lock().unwrap();
+                guard.themes = cfg.themes.clone();
+                let _ = guard.save();
+            }
+
             let out = json!({
                 "activeThemeId": cfg.active_theme_id,
                 "themes": cfg.themes,
@@ -588,7 +635,7 @@ fn handle_http_conn(
         ("POST", "/api/capture-wallpaper-frame") => {
             let mut captured_path: Option<String> = None;
             if let Ok(req) = serde_json::from_slice::<CaptureFramePayload>(&body) {
-                if let Some(p) = capture_live_wallpaper_bmp(&req.workshop_id) {
+                if let Some(p) = capture_clean_wallpaper_frame(&req.workshop_id, req.force_clean) {
                     captured_path = Some(p.to_string_lossy().to_string());
                 }
             }
