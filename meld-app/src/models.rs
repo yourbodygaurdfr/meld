@@ -69,12 +69,18 @@ fn default_act_vol_down() -> String {
 fn default_act_mute() -> String {
     "mute_toggle".into()
 }
+fn default_wallpaper_provider() -> String {
+    "wallpaper_engine".into()
+}
 
 /// Granular per-feature settings controllable from the bottom-left Settings menu.
 /// Designed so Meld NEVER interferes with Mica For Everyone, Windhawk, Fenn, or other apps.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FeatureSettings {
+    /// Active desktop wallpaper provider: `"wallpaper_engine"` or `"lively"` (mutually exclusive — only one runs at a time)
+    #[serde(default = "default_wallpaper_provider")]
+    pub wallpaper_provider: String,
     /// Master toggle for WH_KEYBOARD_LL Desktop Numpad shortcuts (unhooks completely when false)
     #[serde(default = "default_true")]
     pub enable_numpad_hook: bool,
@@ -84,10 +90,10 @@ pub struct FeatureSettings {
     /// Off by default so physical scan codes never collide with compact keyboards, macros, or games
     #[serde(default = "default_false")]
     pub numlock_independent: bool,
-    /// Switch Wallpaper Engine wallpapers when applying a theme
+    /// Switch Wallpaper Engine / Lively wallpapers when applying a theme
     #[serde(default = "default_true")]
     pub enable_wallpaper_switch: bool,
-    /// Control Wallpaper Engine mute/unmute state on theme switch
+    /// Control Wallpaper Engine / Lively mute/unmute state on theme switch
     #[serde(default = "default_false")]
     pub enable_wallpaper_mute_sync: bool,
     /// Activate/deactivate/move Rainmeter skins when applying a theme
@@ -158,23 +164,28 @@ pub struct FeatureSettings {
     /// ON BY DEFAULT: Automatically check GitHub (`yourbodygaurdfr/meld`) for newer releases when internet is connected
     #[serde(default = "default_true")]
     pub enable_auto_update_check: bool,
-    /// Optional tag skipped by the user (e.g. `"v1.6.3"`) so auto-check only prompts again when an even newer version ships
+    /// Optional tag skipped by the user (e.g. `"v1.7.1"`) so auto-check only prompts again when an even newer version ships
     #[serde(default)]
     pub skipped_update_version: String,
     /// Optional user overrides for executables & Rainmeter Skins directory
     #[serde(default)]
     pub custom_wallpaper_exe: String,
     #[serde(default)]
+    pub custom_lively_exe: String,
+    #[serde(default)]
     pub custom_rainmeter_exe: String,
     #[serde(default)]
     pub custom_weyv_exe: String,
     #[serde(default)]
     pub custom_skins_dir: String,
+    #[serde(default)]
+    pub custom_lockscreen_image: String,
 }
 
 impl Default for FeatureSettings {
     fn default() -> Self {
         Self {
+            wallpaper_provider: "wallpaper_engine".into(),
             enable_numpad_hook: true,
             strict_desktop_check: true,
             numlock_independent: false,
@@ -206,9 +217,11 @@ impl Default for FeatureSettings {
             enable_auto_update_check: true,
             skipped_update_version: String::new(),
             custom_wallpaper_exe: String::new(),
+            custom_lively_exe: String::new(),
             custom_rainmeter_exe: String::new(),
             custom_weyv_exe: String::new(),
             custom_skins_dir: String::new(),
+            custom_lockscreen_image: String::new(),
         }
     }
 }
@@ -300,6 +313,9 @@ pub struct ThemePreset {
     pub wallpaper_muted: bool,
     #[serde(default = "default_neg_one")]
     pub wallpaper_monitor: i32,
+    /// Per-theme custom Wallpaper Engine / Lively Wallpaper properties (sliders, colors, toggles, combos)!
+    #[serde(default)]
+    pub wallpaper_properties: BTreeMap<String, serde_json::Value>,
     pub accent_hex: String,
     /// "wallpaper" (auto-match wallpaper dominant color, NOT theme accent!) | "manual" (use weyv_custom_color)
     #[serde(default = "default_wallpaper_mode")]
@@ -362,6 +378,9 @@ pub struct DiscoveredWallpaper {
     pub real_media_path: Option<String>,
     /// "video" | "image" | "scene"
     pub media_type: String,
+    /// "wallpaper_engine" | "lively"
+    #[serde(default = "default_wallpaper_provider")]
+    pub provider: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -379,6 +398,8 @@ pub struct DiscoveredSkin {
     pub window_w: i32,
     #[serde(default)]
     pub window_h: i32,
+    #[serde(default)]
+    pub has_live_preview: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -472,6 +493,8 @@ pub struct NativeSystemInfo {
     pub displays: Vec<DisplayMonitorInfo>,
     pub we_adjusts_windows_color: bool,
     pub wallpaper_engine_exe: String,
+    #[serde(default)]
+    pub lively_exe: String,
     pub rainmeter_exe: String,
     pub rainmeter_skins_dir: String,
     pub zen_profile_dir: String,
@@ -487,6 +510,8 @@ pub struct NativeSystemInfo {
     pub active_wallpaper_color: String,
     pub settings: FeatureSettings,
     pub discovered_wallpapers: Vec<DiscoveredWallpaper>,
+    #[serde(default)]
+    pub lively_wallpapers: Vec<DiscoveredWallpaper>,
     pub discovered_skins: Vec<DiscoveredSkin>,
 }
 
@@ -624,6 +649,7 @@ impl PersistedConfig {
                 wallpaper_speed: 1.0,
                 wallpaper_muted: true,
                 wallpaper_monitor: -1,
+                wallpaper_properties: BTreeMap::new(),
                 accent_hex: "#C3CF9F".into(),
                 weyv_color_mode: "wallpaper".into(),
                 weyv_custom_color: "#F4F4F6".into(),
@@ -656,6 +682,7 @@ impl PersistedConfig {
                 wallpaper_speed: 1.15,
                 wallpaper_muted: false,
                 wallpaper_monitor: -1,
+                wallpaper_properties: BTreeMap::new(),
                 accent_hex: "#C4B5FD".into(),
                 weyv_color_mode: "wallpaper".into(),
                 weyv_custom_color: "#F4F4F6".into(),
@@ -688,6 +715,7 @@ impl PersistedConfig {
                 wallpaper_speed: 0.85,
                 wallpaper_muted: true,
                 wallpaper_monitor: -1,
+                wallpaper_properties: BTreeMap::new(),
                 accent_hex: "#F6C177".into(),
                 weyv_color_mode: "wallpaper".into(),
                 weyv_custom_color: "#F4F4F6".into(),
@@ -720,6 +748,7 @@ impl PersistedConfig {
                 wallpaper_speed: 1.25,
                 wallpaper_muted: false,
                 wallpaper_monitor: -1,
+                wallpaper_properties: BTreeMap::new(),
                 accent_hex: "#7DD3FC".into(),
                 weyv_color_mode: "wallpaper".into(),
                 weyv_custom_color: "#F4F4F6".into(),

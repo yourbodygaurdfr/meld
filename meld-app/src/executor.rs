@@ -315,96 +315,158 @@ pub fn execute_theme_switch(cfg: &PersistedConfig, theme: &ThemePreset) -> Vec<S
         None
     };
 
-    // 1. WALLPAPER ENGINE (only if enabled in Settings)
+    // 1. WALLPAPER ENGINE OR LIVELY WALLPAPER (mutually exclusive via `settings.wallpaper_provider`)
     if settings.enable_wallpaper_switch && !theme.wallpaper_project_path.trim().is_empty() {
-        let custom_we = if settings.custom_wallpaper_exe.is_empty() {
-            None
-        } else {
-            Some(settings.custom_wallpaper_exe.as_str())
-        };
-        if let Some(we_exe) = detect_wallpaper_engine_exe(custom_we) {
-            let mut cmd = Command::new(&we_exe);
-            cmd.args([
-                "-control",
-                "openWallpaper",
-                "-file",
+        let use_lively = settings.wallpaper_provider == "lively"
+            || theme
+                .wallpaper_project_path
+                .to_ascii_lowercase()
+                .contains("livelyinfo.json");
+
+        if use_lively {
+            let custom_lv = if settings.custom_lively_exe.is_empty() {
+                None
+            } else {
+                Some(settings.custom_lively_exe.as_str())
+            };
+            if crate::lively::apply_lively_wallpaper(
+                custom_lv,
                 &theme.wallpaper_project_path,
-            ]);
-            if theme.wallpaper_monitor >= 0 {
-                cmd.args(["-monitor", &theme.wallpaper_monitor.to_string()]);
+                theme.wallpaper_monitor,
+            ) {
+                if settings.enable_wallpaper_mute_sync {
+                    let _ = crate::lively::set_lively_volume(
+                        custom_lv,
+                        if theme.wallpaper_muted { 0 } else { 70 },
+                    );
+                }
+                if !theme.wallpaper_properties.is_empty() {
+                    let cfg_clone = cfg.clone();
+                    let pj_clone = theme.wallpaper_project_path.clone();
+                    let mon = theme.wallpaper_monitor;
+                    let props = theme.wallpaper_properties.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(550));
+                        let _ = crate::wallpaper_props::apply_wallpaper_custom_properties(
+                            &cfg_clone, &pj_clone, mon, &props,
+                        );
+                    });
+                }
+                logs.push(format!(
+                    "Lively.exe setwp --file \"{}\"",
+                    theme.wallpaper_project_path
+                ));
+            } else {
+                logs.push("Lively Wallpaper executable not found".into());
             }
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            let _ = cmd.spawn();
-
-            if settings.enable_wallpaper_mute_sync {
-                let mut mute_cmd = Command::new(&we_exe);
-                mute_cmd.args([
+        } else {
+            let custom_we = if settings.custom_wallpaper_exe.is_empty() {
+                None
+            } else {
+                Some(settings.custom_wallpaper_exe.as_str())
+            };
+            if let Some(we_exe) = detect_wallpaper_engine_exe(custom_we) {
+                let mut cmd = Command::new(&we_exe);
+                cmd.args([
                     "-control",
-                    if theme.wallpaper_muted {
-                        "mute"
-                    } else {
-                        "unmute"
-                    },
+                    "openWallpaper",
+                    "-file",
+                    &theme.wallpaper_project_path,
                 ]);
-                mute_cmd.creation_flags(CREATE_NO_WINDOW);
-                let _ = mute_cmd.spawn();
-            }
+                if theme.wallpaper_monitor >= 0 {
+                    cmd.args(["-monitor", &theme.wallpaper_monitor.to_string()]);
+                }
+                cmd.creation_flags(CREATE_NO_WINDOW);
+                let _ = cmd.spawn();
 
-            // Spawn AccentLockGuard + full-1080p live capture watcher:
-            // If Wallpaper Engine's "Adjust Windows color" (`adjustdwmcolormode`) tries to overwrite
-            // your Windows Accent Color ~200-1500ms after loading the wallpaper, restore your exact accent immediately!
-            let fid_opt = Path::new(&theme.wallpaper_project_path)
-                .parent()
-                .and_then(|f| f.file_name().map(|s| s.to_string_lossy().to_string()));
-            let had_live_bmp_already = fid_opt
-                .as_ref()
-                .map(|fid| {
-                    crate::scanner::wall_cache_dir()
-                        .join(format!("{}_live.bmp", fid))
-                        .is_file()
-                })
-                .unwrap_or(false);
-            let mode_lower = theme.weyv_color_mode.trim().to_ascii_lowercase();
-            let weyv_uses_wallpaper_color = settings.enable_weyv_sync
-                && settings.enable_weyv_theme_color
-                && (mode_lower.is_empty() || mode_lower == "wallpaper");
-            let guard_clone = accent_guard.clone();
-            let mica_safe = settings.mica_windhawk_safe_mode;
+                if settings.enable_wallpaper_mute_sync {
+                    let mut mute_cmd = Command::new(&we_exe);
+                    mute_cmd.args([
+                        "-control",
+                        if theme.wallpaper_muted {
+                            "mute"
+                        } else {
+                            "unmute"
+                        },
+                    ]);
+                    mute_cmd.creation_flags(CREATE_NO_WINDOW);
+                    let _ = mute_cmd.spawn();
+                }
 
-            std::thread::spawn(move || {
-                let checkpoints_ms = [240u64, 320, 440, 700];
-                let mut captured_bmp = false;
-                let mut elapsed = 0u64;
-                for wait in checkpoints_ms {
-                    std::thread::sleep(std::time::Duration::from_millis(wait));
-                    elapsed += wait;
-                    if let Some(ref snap) = guard_clone {
-                        let now = WindowsAccentSnapshot::capture();
-                        if snap.was_hijacked(&now) {
-                            snap.restore(mica_safe);
-                        }
-                    }
-                    if !captured_bmp && elapsed >= 950 {
-                        if let Some(ref fid) = fid_opt {
-                            if capture_live_wallpaper_bmp(fid).is_some()
-                                && !had_live_bmp_already
-                                && weyv_uses_wallpaper_color
-                            {
-                                // First-ever 1080p capture for this wallpaper finished -> refine Weyv gradient if needed!
-                                post_daemon_weyv_reconcile();
+                // Spawn AccentLockGuard + per-theme Wallpaper Properties push + clean renderer capture watcher:
+                let fid_opt = Path::new(&theme.wallpaper_project_path)
+                    .parent()
+                    .and_then(|f| f.file_name().map(|s| s.to_string_lossy().to_string()));
+                let had_live_bmp_already = fid_opt
+                    .as_ref()
+                    .map(|fid| {
+                        crate::scanner::wall_cache_dir()
+                            .join(format!("{}_renderer.bmp", fid))
+                            .is_file()
+                    })
+                    .unwrap_or(false);
+                let mode_lower = theme.weyv_color_mode.trim().to_ascii_lowercase();
+                let weyv_uses_wallpaper_color = settings.enable_weyv_sync
+                    && settings.enable_weyv_theme_color
+                    && (mode_lower.is_empty() || mode_lower == "wallpaper");
+                let guard_clone = accent_guard.clone();
+                let mica_safe = settings.mica_windhawk_safe_mode;
+                let cfg_for_props = cfg.clone();
+                let pj_for_props = theme.wallpaper_project_path.clone();
+                let mon_for_props = theme.wallpaper_monitor;
+                let props_for_we = theme.wallpaper_properties.clone();
+
+                std::thread::spawn(move || {
+                    let checkpoints_ms = [240u64, 320, 440, 700];
+                    let mut pushed_props = false;
+                    let mut captured_bmp = false;
+                    let mut elapsed = 0u64;
+                    for wait in checkpoints_ms {
+                        std::thread::sleep(std::time::Duration::from_millis(wait));
+                        elapsed += wait;
+                        if let Some(ref snap) = guard_clone {
+                            let now = WindowsAccentSnapshot::capture();
+                            if snap.was_hijacked(&now) {
+                                snap.restore(mica_safe);
                             }
                         }
-                        captured_bmp = true;
+                        if !pushed_props && elapsed >= 320 && !props_for_we.is_empty() {
+                            let _ = crate::wallpaper_props::apply_wallpaper_custom_properties(
+                                &cfg_for_props,
+                                &pj_for_props,
+                                mon_for_props,
+                                &props_for_we,
+                            );
+                            pushed_props = true;
+                        }
+                        if !captured_bmp && elapsed >= 950 {
+                            if let Some(ref fid) = fid_opt {
+                                if capture_live_wallpaper_bmp(fid).is_some()
+                                    && !had_live_bmp_already
+                                    && weyv_uses_wallpaper_color
+                                {
+                                    post_daemon_weyv_reconcile();
+                                }
+                            }
+                            // Also capture fresh transparent PNG snapshots of any Rainmeter skins activated by this theme!
+                            let custom_skins = if cfg_for_props.settings.custom_skins_dir.is_empty() {
+                                None
+                            } else {
+                                Some(cfg_for_props.settings.custom_skins_dir.as_str())
+                            };
+                            let _ = crate::scanner::capture_live_rainmeter_skins(custom_skins, None);
+                            captured_bmp = true;
+                        }
                     }
-                }
-            });
+                });
 
-            logs.push(format!(
-                "wallpaper64.exe -control openWallpaper -file \"{}\"",
-                theme.wallpaper_project_path
-            ));
-        } else {
-            logs.push("Wallpaper Engine executable not found".into());
+                logs.push(format!(
+                    "wallpaper64.exe -control openWallpaper -file \"{}\"",
+                    theme.wallpaper_project_path
+                ));
+            } else {
+                logs.push("Wallpaper Engine executable not found".into());
+            }
         }
     }
 

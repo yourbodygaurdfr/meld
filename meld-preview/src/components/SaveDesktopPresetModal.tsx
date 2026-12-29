@@ -67,11 +67,11 @@ export const SaveDesktopPresetModal: React.FC<SaveDesktopPresetModalProps> = ({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/65 backdrop-blur-md"
+      className="meld-modal-backdrop fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/65 backdrop-blur-md"
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-[min(620px,calc(100vw-24px))] max-h-[min(88vh,660px)] rounded-[26px] flex flex-col overflow-hidden border border-white/[0.13] shadow-2xl"
+        className="meld-modal-pop w-[min(620px,calc(100vw-24px))] max-h-[min(88vh,660px)] rounded-[26px] flex flex-col overflow-hidden border border-white/[0.13] shadow-2xl"
         style={{
           background: `radial-gradient(420px 180px at 50% 0%, ${accentHex}22, rgba(14, 17, 15, 0.97) 70%)`,
         }}

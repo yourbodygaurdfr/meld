@@ -33,11 +33,11 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onDismissForNow();
       }}
-      className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md"
+      className="meld-modal-backdrop fixed inset-0 z-[95] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md"
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-[min(460px,calc(100vw-24px))] rounded-[24px] overflow-hidden border border-white/[0.14] shadow-2xl flex flex-col"
+        className="meld-modal-pop w-[min(460px,calc(100vw-24px))] rounded-[24px] overflow-hidden border border-white/[0.14] shadow-2xl flex flex-col"
         style={{
           background: `radial-gradient(360px 160px at 50% 0%, ${accentHex}28, rgba(13, 16, 14, 0.98) 72%)`,
         }}

@@ -2,9 +2,12 @@ import {
   ActiveDesktopSnapshot,
   DiscoveredSkin,
   FeatureSettings,
+  GlobalWallpaperSettings,
   NativeSystemInfo,
+  SkinVisualBlueprint,
   ThemePreset,
   UpdateStatus,
+  WallpaperPropertyDef,
   WeyvCapturedLayout,
 } from './types';
 
@@ -283,5 +286,101 @@ export async function dismissNativeUpdatePrompt(skipVersion?: string): Promise<v
     });
   } catch {
     // ignore
+  }
+}
+
+export function getNativeSkinPreviewUrl(iniPath?: string, bust?: number): string | undefined {
+  if (!iniPath || !isRunningInNativeExe()) return undefined;
+  const suffix = bust ? `&t=${bust}` : '';
+  return `/api/skin-preview?ini=${encodeURIComponent(iniPath)}${suffix}`;
+}
+
+export async function fetchNativeSkinBlueprint(iniPath: string): Promise<{
+  resolvedIniPath: string;
+  livePngPath?: string | null;
+  blueprint?: SkinVisualBlueprint | null;
+} | null> {
+  if (!iniPath || !isRunningInNativeExe()) return null;
+  try {
+    const res = await fetch(`/api/skin-blueprint?ini=${encodeURIComponent(iniPath)}`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchNativeWallpaperProperties(
+  projectPath: string
+): Promise<WallpaperPropertyDef[]> {
+  if (!projectPath || !isRunningInNativeExe()) return [];
+  try {
+    const res = await fetch(`/api/wallpaper-properties?path=${encodeURIComponent(projectPath)}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return data.properties ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function applyNativeWallpaperProperties(
+  projectPath: string,
+  monitor: number,
+  properties: Record<string, string | number | boolean>
+): Promise<boolean> {
+  if (!projectPath || !isRunningInNativeExe()) return false;
+  try {
+    const res = await fetch('/api/apply-wallpaper-properties', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectPath, monitor, properties }),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return Boolean(data.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchNativeGlobalWallpaperSettings(): Promise<GlobalWallpaperSettings | null> {
+  if (!isRunningInNativeExe()) return null;
+  try {
+    const res = await fetch('/api/wallpaper-global-settings');
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function saveNativeGlobalWallpaperSettings(
+  settings: GlobalWallpaperSettings
+): Promise<GlobalWallpaperSettings | null> {
+  if (!isRunningInNativeExe()) return null;
+  try {
+    const res = await fetch('/api/wallpaper-global-settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.settings ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function triggerNativeScreensaverPreview(): Promise<boolean> {
+  if (!isRunningInNativeExe()) return false;
+  try {
+    const res = await fetch('/api/preview-screensaver', { method: 'POST' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return Boolean(data.ok);
+  } catch {
+    return false;
   }
 }

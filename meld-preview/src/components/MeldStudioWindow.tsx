@@ -75,6 +75,7 @@ import { SettingsModal } from './SettingsModal';
 import { RainmeterManagerModal } from './RainmeterManagerModal';
 import { SaveDesktopPresetModal } from './SaveDesktopPresetModal';
 import { UpdatePromptModal } from './UpdatePromptModal';
+import { ThemeWallpaperPropsPanel } from './ThemeWallpaperPropsPanel';
 
 interface MeldStudioWindowProps {
   open: boolean;
@@ -680,17 +681,32 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
     });
   };
 
+  const activeProvider =
+    settings.wallpaperProvider === 'lively' ? 'lively' : 'wallpaper_engine';
+  const activeProviderLabel =
+    activeProvider === 'lively' ? 'Lively Wallpaper' : 'Wallpaper Engine';
+
+  const providerDiscoveredWallpapers =
+    activeProvider === 'lively'
+      ? nativeSys?.livelyWallpapers ?? []
+      : nativeSys?.discoveredWallpapers ?? [];
+
   const allWallpapers =
-    nativeSys && nativeSys.discoveredWallpapers.length > 0
-      ? [...nativeSys.discoveredWallpapers, ...WALLPAPER_LIBRARY]
+    providerDiscoveredWallpapers.length > 0
+      ? [...providerDiscoveredWallpapers, ...WALLPAPER_LIBRARY]
       : WALLPAPER_LIBRARY;
 
-  const selectedNativeWp = nativeSys?.discoveredWallpapers.find(
+  const allNativeWallpapersCombined = [
+    ...(nativeSys?.discoveredWallpapers ?? []),
+    ...(nativeSys?.livelyWallpapers ?? []),
+  ];
+
+  const selectedNativeWp = allNativeWallpapersCombined.find(
     (w) => w.projectJsonPath && w.projectJsonPath === editingTheme.wallpaperProjectPath
   );
 
-  // Prefer REAL wallpaper media (full-res .mp4/.webm video or extracted widescreen scene art / live desktop capture)
-  // over Wallpaper Engine's square `preview.gif`!
+  // Prefer REAL wallpaper media (full-res .mp4/.webm video, unpacked scene.pkg widescreen texture, or clean child-HWND renderer capture)
+  // NEVER fall back to Wallpaper Engine's low-res `preview.gif`!
   const effectiveMediaPath =
     selectedNativeWp?.realMediaPath || editingTheme.wallpaperRealMediaPath;
   const effectiveMediaType =
@@ -702,10 +718,16 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
         (editingTheme.wallpaperMediaType === 'video' ? editingTheme.customWallpaperUrl : undefined)
       : undefined;
 
+  const nonGifStaticThumb =
+    selectedNativeWp?.previewImagePath &&
+    !selectedNativeWp.previewImagePath.toLowerCase().endsWith('.gif')
+      ? getNativeThumbUrl(selectedNativeWp.previewImagePath)
+      : undefined;
+
   const previewImageUrl = !previewVideoUrl
     ? getNativeMediaUrl(effectiveMediaPath, mediaBust) ||
       editingTheme.customWallpaperUrl ||
-      getNativeThumbUrl(selectedNativeWp?.previewImagePath)
+      nonGifStaticThumb
     : undefined;
 
   const installedSkinCount = nativeSys?.discoveredSkins.length ?? 0;
@@ -754,7 +776,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                 Meld
               </span>
               <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.09] text-white/65">
-                v1.6.2
+                v1.7.0
               </span>
               {updateStatus?.updateAvailable && (
                 <button
@@ -1000,7 +1022,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                     <div
                       key={t.id}
                       onClick={() => onSelectTheme(t.id)}
-                      className="group rounded-2xl p-2 border flex items-center gap-2.5 transition-all cursor-pointer"
+                      className="meld-card-hover group rounded-2xl p-2 border flex items-center gap-2.5 cursor-pointer"
                       style={{
                         backgroundColor: selected
                           ? 'rgba(255,255,255,0.075)'
@@ -1349,6 +1371,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                   monitorOriginX={stageX}
                   monitorOriginY={stageY}
                   previewScale={mainPreviewScale}
+                  skinPreviewBust={mediaBust}
                   interactiveEdit
                   selectedWidgetId={selectedWidget}
                   onSelectWidget={setSelectedWidget}
@@ -1458,7 +1481,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
               {(
                 [
                   { id: 'mond', label: 'Theme Rainmeter Skins', icon: Layers },
-                  { id: 'wallpaper', label: 'Wallpaper Engine', icon: ImageIcon },
+                  { id: 'wallpaper', label: activeProviderLabel, icon: ImageIcon },
                   { id: 'colors', label: 'Colors & Weyv Lyrics', icon: Palette },
                   { id: 'spotify', label: 'Spotify Numpad Deck', icon: Music2 },
                   { id: 'ipc', label: 'Live Log', icon: Terminal },
@@ -1471,7 +1494,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => setTab(item.id)}
-                    className={`px-3 py-1.5 rounded-xl text-[11.5px] font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
+                    className={`meld-press px-3 py-1.5 rounded-xl text-[11.5px] font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
                       active
                         ? 'text-[#0d100e] font-semibold shadow-sm'
                         : 'text-white/65 hover:text-white'
@@ -1487,7 +1510,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
 
             {/* TAB 1: THEME RAINMETER SKINS */}
             {tab === 'mond' && (
-              <div className="space-y-3">
+              <div className="space-y-3 meld-tab-panel">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-[11px] text-white/60">
                     Skins configured for <strong>{editingTheme.name}</strong>
@@ -1913,17 +1936,26 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
               </div>
             )}
 
-            {/* TAB 2: WALLPAPER ENGINE (Uses REAL video / extracted widescreen scene art!) */}
+            {/* TAB 2: WALLPAPER ENGINE / LIVELY WALLPAPER + PER-THEME WALLPAPER PROPERTIES */}
             {tab === 'wallpaper' && (
-              <div className="space-y-3">
+              <div className="space-y-3 meld-tab-panel">
                 <div className="rounded-2xl p-3 bg-white/[0.03] border border-white/[0.08] space-y-1.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-white/85">
-                      Wallpaper Engine <code className="text-white">project.json</code> Path
+                      {activeProviderLabel}{' '}
+                      <code className="text-white">
+                        {activeProvider === 'lively' ? 'LivelyInfo.json' : 'project.json'}
+                      </code>{' '}
+                      Path
                     </span>
-                    <span className="text-[10px] text-white/45">
-                      Real video &amp; scene.pkg widescreen art extracted automatically
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(true)}
+                      className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 text-white/75 cursor-pointer meld-press"
+                      title="Switch between Wallpaper Engine and Lively Wallpaper or edit Global Wallpaper Settings"
+                    >
+                      Active: {activeProviderLabel} · Switch / Global Settings →
+                    </button>
                   </div>
                   <input
                     type="text"
@@ -1934,7 +1966,11 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                         wallpaperProjectPath: e.target.value,
                       }))
                     }
-                    placeholder="C:\Program Files (x86)\Steam\steamapps\workshop\content\431960\...\project.json"
+                    placeholder={
+                      activeProvider === 'lively'
+                        ? 'C:\\Users\\You\\AppData\\Local\\Lively Wallpaper\\Library\\wallpapers\\...\\LivelyInfo.json'
+                        : 'C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\431960\\...\\project.json'
+                    }
                     className="w-full bg-black/35 border border-white/10 rounded-xl px-3 py-1.5 text-[11px] font-mono text-white/90 focus:outline-none select-text"
                   />
                 </div>
@@ -1947,7 +1983,10 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                       : !editingTheme.wallpaperProjectPath && editingTheme.wallpaperId === wp.id;
 
                     const realUrl = getNativeMediaUrl(wp.realMediaPath, mediaBust);
-                    const fallbackThumb = getNativeThumbUrl(wp.previewImagePath);
+                    const fallbackThumb =
+                      wp.previewImagePath && !wp.previewImagePath.toLowerCase().endsWith('.gif')
+                        ? getNativeThumbUrl(wp.previewImagePath)
+                        : undefined;
                     const isVideo = wp.mediaType === 'video' && Boolean(realUrl);
 
                     return (
@@ -1965,7 +2004,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                             customWallpaperUrl: undefined,
                           }))
                         }
-                        className="rounded-2xl p-2.5 border text-left transition-all cursor-pointer"
+                        className="meld-card-hover rounded-2xl p-2.5 border text-left cursor-pointer"
                         style={{
                           backgroundColor: selected
                             ? 'rgba(255,255,255,0.08)'
@@ -2002,7 +2041,9 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                               : wp.realMediaPath
                                 ? 'REAL 16:9'
                                 : isReal
-                                  ? 'SCENE'
+                                  ? activeProvider === 'lively'
+                                    ? 'LIVELY'
+                                    : 'SCENE'
                                   : 'BUILT-IN'}
                           </span>
                         </div>
@@ -2017,7 +2058,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                   })}
 
                   {!isNativeApp && (
-                    <label className="rounded-2xl p-2.5 border border-dashed border-white/15 hover:border-white/35 bg-white/[0.02] flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer">
+                    <label className="meld-card-hover rounded-2xl p-2.5 border border-dashed border-white/15 hover:border-white/35 bg-white/[0.02] flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer">
                       <Upload className="w-4 h-4 text-white/60" />
                       <span className="text-[11.5px] font-medium text-white/80">
                         Preview Video / Image
@@ -2032,33 +2073,16 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                   )}
                 </div>
 
-                {settings.enableWallpaperMuteSync && (
-                  <div className="rounded-2xl p-3 bg-white/[0.035] border border-white/[0.075] flex items-center justify-between">
-                    <span className="text-[11.5px] text-white/75">Per-theme Wallpaper Audio</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateTheme(editingTheme.id, (prev) => ({
-                          ...prev,
-                          wallpaperMuted: !prev.wallpaperMuted,
-                        }))
-                      }
-                      className="px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/10 flex items-center gap-1.5 text-[11px] text-white/85 cursor-pointer"
-                    >
-                      {editingTheme.wallpaperMuted ? (
-                        <>
-                          <VolumeX className="w-3.5 h-3.5 text-white/55" />
-                          <span>Muted</span>
-                        </>
-                      ) : (
-                        <>
-                          <Volume2 className="w-3.5 h-3.5" style={{ color: uiAccent }} />
-                          <span>Unmuted</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                )}
+                {/* PER-THEME WALLPAPER PROPERTIES & SETTINGS INSPECTOR (Directly Beneath Wallpaper Section!) */}
+                <ThemeWallpaperPropsPanel
+                  isNativeApp={isNativeApp}
+                  provider={activeProvider}
+                  theme={editingTheme}
+                  uiAccent={uiAccent}
+                  displays={displays}
+                  isActiveWallpaperOnDesktop={isCurrentlyApplied}
+                  onUpdateTheme={onUpdateTheme}
+                />
               </div>
             )}
 
@@ -3358,6 +3382,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
         checkingUpdates={checkingUpdates}
         weAdjustsWindowsColor={nativeSys?.weAdjustsWindowsColor}
         detectedWallpaperExe={nativeSys?.wallpaperEngineExe}
+        detectedLivelyExe={nativeSys?.livelyExe}
         detectedRainmeterExe={nativeSys?.rainmeterExe}
         detectedWeyvExe={nativeSys?.weyvExe}
         weyvRunning={nativeSys?.weyvRunning}

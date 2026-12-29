@@ -5,6 +5,8 @@ export type WallpaperSceneId =
   | 'borealis-fjord'
   | 'crimson-rain';
 
+export type WallpaperProvider = 'wallpaper_engine' | 'lively';
+
 export type MondWidgetId = string;
 
 export type WeyvBuiltinFontId = 'keep' | 'modern' | 'condensed' | 'serif' | 'mono' | 'hand';
@@ -23,6 +25,75 @@ export type SpotifyNumpadAction =
   | 'peek_hud'
   | 'none';
 
+export interface WallpaperPropOption {
+  label: string;
+  value: string;
+}
+
+export interface WallpaperPropertyDef {
+  key: string;
+  label: string;
+  propType: 'bool' | 'slider' | 'combo' | 'color' | 'text' | 'header';
+  defaultValue: string | number | boolean | null;
+  currentValue: string | number | boolean | null;
+  min?: number | null;
+  max?: number | null;
+  step?: number | null;
+  options: WallpaperPropOption[];
+  order: number;
+}
+
+export interface GlobalWallpaperSettings {
+  activeProvider: WallpaperProvider;
+  overrideLockscreen: boolean;
+  overrideDesktopWallpaper: boolean;
+  customLockscreenImagePath: string;
+  screensaverEnabled: boolean;
+  screensaverTimeoutSec: number;
+  targetFps: number;
+  antiAliasing: string;
+  postProcessing: string;
+  textureResolution: string;
+  reflections: boolean;
+  masterVolume: number;
+  multiMonitorMode: string;
+  playbackFocused: string;
+  playbackMaximized: string;
+  playbackFullscreen: string;
+  playbackAudio: string;
+  playbackBattery: string;
+  playbackSleep: string;
+  engineAutostart: boolean;
+}
+
+export interface SkinMeterBlueprint {
+  kind: 'string' | 'image' | 'shape' | 'bar' | 'roundline' | string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text: string;
+  fontFace: string;
+  fontSize: number;
+  fontWeight: string;
+  align: 'left' | 'center' | 'right' | string;
+  color: string;
+  bgColor: string;
+  strokeColor: string;
+  strokeWidth: number;
+  cornerRadius: number;
+  shapeKind: string;
+  imagePath: string;
+  valuePct: number;
+}
+
+export interface SkinVisualBlueprint {
+  width: number;
+  height: number;
+  solidColor: string;
+  meters: SkinMeterBlueprint[];
+}
+
 export interface WeyvCapturedLayout {
   x: number | null;
   y: number | null;
@@ -34,6 +105,7 @@ export interface WeyvCapturedLayout {
 }
 
 export interface FeatureSettings {
+  wallpaperProvider?: WallpaperProvider;
   enableNumpadHook: boolean;
   strictDesktopCheck: boolean;
   numlockIndependent: boolean;
@@ -65,9 +137,11 @@ export interface FeatureSettings {
   enableAutoUpdateCheck?: boolean;
   skippedUpdateVersion?: string;
   customWallpaperExe: string;
+  customLivelyExe?: string;
   customRainmeterExe: string;
   customWeyvExe: string;
   customSkinsDir: string;
+  customLockscreenImage?: string;
 }
 
 export interface UpdateStatus {
@@ -84,6 +158,7 @@ export interface UpdateStatus {
 }
 
 export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
+  wallpaperProvider: 'wallpaper_engine',
   enableNumpadHook: true,
   strictDesktopCheck: true,
   numlockIndependent: false,
@@ -115,9 +190,11 @@ export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
   enableAutoUpdateCheck: true,
   skippedUpdateVersion: '',
   customWallpaperExe: '',
+  customLivelyExe: '',
   customRainmeterExe: '',
   customWeyvExe: '',
   customSkinsDir: '',
+  customLockscreenImage: '',
 };
 
 export interface MondWidgetConfig {
@@ -156,6 +233,7 @@ export interface WallpaperMeta {
   /** Full-res .mp4/.webm video, widescreen extracted scene art, or live desktop capture (instead of preview.gif!) */
   realMediaPath?: string;
   mediaType?: 'video' | 'image' | 'scene' | string;
+  provider?: WallpaperProvider | string;
 }
 
 export interface DiscoveredSkin {
@@ -168,6 +246,7 @@ export interface DiscoveredSkin {
   windowY: number;
   windowW?: number;
   windowH?: number;
+  hasLivePreview?: boolean;
 }
 
 export interface DisplayMonitorInfo {
@@ -218,6 +297,7 @@ export interface ThemePreset {
   wallpaperSpeed: number;
   wallpaperMuted: boolean;
   wallpaperMonitor: number;
+  wallpaperProperties?: Record<string, string | number | boolean>;
   accentHex: string;
   weyvColorMode?: 'wallpaper' | 'manual' | 'solid' | 'album';
   weyvCustomColor?: string;
@@ -265,6 +345,7 @@ export interface NativeSystemInfo {
   displays?: DisplayMonitorInfo[];
   weAdjustsWindowsColor?: boolean;
   wallpaperEngineExe: string;
+  livelyExe?: string;
   rainmeterExe: string;
   rainmeterSkinsDir: string;
   zenProfileDir?: string;
@@ -279,6 +360,7 @@ export interface NativeSystemInfo {
   activeWallpaperColor?: string;
   settings: FeatureSettings;
   discoveredWallpapers: WallpaperMeta[];
+  livelyWallpapers?: WallpaperMeta[];
   discoveredSkins: DiscoveredSkin[];
 }
 

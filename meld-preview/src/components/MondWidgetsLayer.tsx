@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { MondWidgetConfig, MondWidgetId, ThemePreset } from '../types';
 import { AnuratiWord } from './AnuratiWord';
+import { RainmeterSkinRenderer } from './RainmeterSkinRenderer';
 
 interface MondWidgetsLayerProps {
   theme: ThemePreset;
@@ -9,6 +10,7 @@ interface MondWidgetsLayerProps {
   monitorOriginX?: number;
   monitorOriginY?: number;
   previewScale?: number;
+  skinPreviewBust?: number;
   interactiveEdit?: boolean;
   selectedWidgetId?: MondWidgetId | null;
   onSelectWidget?: (id: MondWidgetId) => void;
@@ -77,6 +79,7 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
   monitorOriginX = 0,
   monitorOriginY = 0,
   previewScale = 1,
+  skinPreviewBust = 0,
   interactiveEdit = false,
   selectedWidgetId = null,
   onSelectWidget,
@@ -223,7 +226,8 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
           id === 'player' || (lowerCfg.includes('mond') && lowerCfg.includes('player'));
         const isWeather =
           id === 'weather' || (lowerCfg.includes('mond') && lowerCfg.includes('weather'));
-        const isRecycle = id === 'recycle' || lowerCfg.includes('recycle');
+        const isRecycle =
+          id === 'recycle' || (lowerCfg.includes('mond') && lowerCfg.includes('recycle'));
         const isSystem =
           id === 'system' || (lowerCfg.includes('mond') && lowerCfg.includes('system'));
 
@@ -495,22 +499,15 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
                 </div>
               </div>
             ) : (
-              /* Generic Rainmeter Skin Bounding Card matching physical boxW × boxH */
-              <div
-                className="w-full h-full px-3.5 py-2 rounded-xl border backdrop-blur-md select-none shadow-lg flex flex-col justify-center overflow-hidden"
-                style={{
-                  backgroundColor: 'rgba(14, 17, 15, 0.68)',
-                  borderColor: `${accentColor}66`,
-                  color: primaryColor,
-                }}
-              >
-                <div className="text-[12px] font-semibold tracking-[0.12em] uppercase truncate">
-                  {cfg.label}
-                </div>
-                <div className="text-[10px] font-mono opacity-70 mt-0.5 truncate">
-                  {virtualPxX}px, {virtualPxY}px · {cfg.iniFile}
-                </div>
-              </div>
+              <RainmeterSkinRenderer
+                cfg={cfg}
+                boxW={boxW}
+                boxH={boxH}
+                skinColor={skinColor}
+                accentColor={accentColor}
+                bust={skinPreviewBust}
+                now={now}
+              />
             )}
           </div>
         );

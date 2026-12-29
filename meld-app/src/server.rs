@@ -90,6 +90,17 @@ struct DismissUpdatePayload {
     skip_version: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApplyWallpaperPropsPayload {
+    #[serde(default)]
+    project_path: String,
+    #[serde(default)]
+    monitor: i32,
+    #[serde(default)]
+    properties: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
 pub fn start_ui_server(
     shared_cfg: Arc<Mutex<PersistedConfig>>,
     main_hwnd: HWND,
@@ -420,7 +431,25 @@ fn handle_http_conn(
                         weyv_changed = true;
                     }
                     let zen_was = cfg.settings.enable_zen_sync;
+                    let prev_provider = cfg.settings.wallpaper_provider.clone();
                     cfg.settings = new_settings;
+                    if prev_provider != cfg.settings.wallpaper_provider {
+                        let custom_we = if cfg.settings.custom_wallpaper_exe.is_empty() {
+                            None
+                        } else {
+                            Some(cfg.settings.custom_wallpaper_exe.as_str())
+                        };
+                        let custom_lv = if cfg.settings.custom_lively_exe.is_empty() {
+                            None
+                        } else {
+                            Some(cfg.settings.custom_lively_exe.as_str())
+                        };
+                        crate::lively::enforce_provider_exclusivity(
+                            &cfg.settings.wallpaper_provider,
+                            custom_we,
+                            custom_lv,
+                        );
+                    }
                     if cfg.settings.enable_zen_sync {
                         if let Some(active) = cfg
                             .themes
@@ -683,6 +712,101 @@ fn handle_http_conn(
                 b"{\"ok\":true}",
             );
         }
+        ("GET", "/api/skin-preview") => {
+            let mut ini_param = String::new();
+            for kv in query.split('&') {
+                if let Some((k, v)) = kv.split_once('=') {
+                    if k == "ini" {
+                        ini_param = percent_decode(v);
+                    }
+                }
+            }
+            let resolved = resolve_skin_ini_path(&shared_cfg, &ini_param);
+            if let Some(png_path) = crate::skin_render::cached_skin_png_path(&resolved) {
+                stream_local_media_file(
+                    stream,
+                    &png_path.to_string_lossy(),
+                    range_hdr.as_deref(),
+                );
+            } else {
+                send_resp(stream, "404 Not Found", "text/plain", false, b"No live snapshot");
+            }
+        }
+        ("GET", "/api/skin-blueprint") => {
+            let mut ini_param = String::new();
+            for kv in query.split('&') {
+                if let Some((k, v)) = kv.split_once('=') {
+                    if k == "ini" {
+                        ini_param = percent_decode(v);
+                    }
+                }
+            }
+            let resolved = resolve_skin_ini_path(&shared_cfg, &ini_param);
+            let live_png = crate::skin_render::cached_skin_png_path(&resolved)
+                .map(|p| p.to_string_lossy().to_string());
+            let blueprint = crate::skin_render::parse_skin_visual_blueprint(&resolved);
+            let out = serde_json::to_vec(&json!({
+                "resolvedIniPath": resolved,
+                "livePngPath": live_png,
+                "blueprint": blueprint,
+            }))
+            .unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("GET", "/api/wallpaper-properties") => {
+            let mut project_path = String::new();
+            for kv in query.split('&') {
+                if let Some((k, v)) = kv.split_once('=') {
+                    if k == "path" {
+                        project_path = percent_decode(v);
+                    }
+                }
+            }
+            let cfg = shared_cfg.lock().unwrap().clone();
+            let props = crate::wallpaper_props::inspect_wallpaper_properties(&cfg, &project_path);
+            let out = serde_json::to_vec(&json!({ "properties": props })).unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("POST", "/api/apply-wallpaper-properties") => {
+            let mut ok = false;
+            if let Ok(req) = serde_json::from_slice::<ApplyWallpaperPropsPayload>(&body) {
+                let cfg = shared_cfg.lock().unwrap().clone();
+                ok = crate::wallpaper_props::apply_wallpaper_custom_properties(
+                    &cfg,
+                    &req.project_path,
+                    req.monitor,
+                    &req.properties,
+                );
+            }
+            let out = serde_json::to_vec(&json!({ "ok": ok })).unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("GET", "/api/wallpaper-global-settings") => {
+            let cfg = shared_cfg.lock().unwrap().clone();
+            let gs = crate::wallpaper_props::read_global_wallpaper_settings(&cfg);
+            let out = serde_json::to_vec(&gs).unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("POST", "/api/wallpaper-global-settings") => {
+            let mut ok = false;
+            if let Ok(gs) =
+                serde_json::from_slice::<crate::wallpaper_props::GlobalWallpaperSettings>(&body)
+            {
+                let mut cfg = shared_cfg.lock().unwrap();
+                ok = crate::wallpaper_props::save_global_wallpaper_settings(&mut cfg, &gs);
+            }
+            let cfg_now = shared_cfg.lock().unwrap().clone();
+            let refreshed = crate::wallpaper_props::read_global_wallpaper_settings(&cfg_now);
+            let out = serde_json::to_vec(&json!({ "ok": ok, "settings": refreshed }))
+                .unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("POST", "/api/preview-screensaver") => {
+            let cfg = shared_cfg.lock().unwrap().clone();
+            let ok = crate::wallpaper_props::trigger_screensaver_preview(&cfg);
+            let out = serde_json::to_vec(&json!({ "ok": ok })).unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
         ("GET", "/api/thumb") | ("GET", "/api/media") => {
             let mut file_path = String::new();
             for kv in query.split('&') {
@@ -698,4 +822,44 @@ fn handle_http_conn(
             send_resp(stream, "404 Not Found", "text/plain", false, b"Not found");
         }
     }
+}
+
+fn resolve_skin_ini_path(
+    shared_cfg: &Arc<Mutex<PersistedConfig>>,
+    raw_ini: &str,
+) -> String {
+    let trimmed = raw_ini.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let p = std::path::Path::new(trimmed);
+    if p.is_absolute() && p.is_file() {
+        return trimmed.to_string();
+    }
+    let cfg = shared_cfg.lock().unwrap().clone();
+    let custom_skins = if cfg.settings.custom_skins_dir.is_empty() {
+        None
+    } else {
+        Some(cfg.settings.custom_skins_dir.as_str())
+    };
+    let rm_exe = detect_rainmeter_exe(Some(&cfg.settings.custom_rainmeter_exe));
+    let (primary_dir, all_dirs, skins) = capture_live_rainmeter_skins(custom_skins, rm_exe.as_deref());
+    let norm_rel = trimmed.replace('/', "\\").to_ascii_lowercase();
+    for sk in &skins {
+        let sk_lower = sk.full_ini_path.replace('/', "\\").to_ascii_lowercase();
+        if sk_lower.ends_with(&norm_rel) {
+            return sk.full_ini_path.clone();
+        }
+    }
+    let direct = primary_dir.join(trimmed);
+    if direct.is_file() {
+        return direct.to_string_lossy().to_string();
+    }
+    for d in all_dirs {
+        let cand = std::path::Path::new(&d).join(trimmed);
+        if cand.is_file() {
+            return cand.to_string_lossy().to_string();
+        }
+    }
+    trimmed.to_string()
 }

@@ -1,10 +1,11 @@
 # Meld
 
-> **Ultra-lightweight Windows 11 Desktop Theme Deck & Media Orchestrator** — switch **Wallpaper Engine**, **Rainmeter**, **Weyv Desktop Lyrics**, and **Zen Browser** themes instantaneously from your Numpad inside a single **`1.00 MB`** standalone `.exe` (`~3 MB` idle RAM · `0.00%` idle CPU).
+> **Ultra-lightweight Windows 11 Desktop Theme Deck & Media Orchestrator** — switch **Wallpaper Engine** or **Lively Wallpaper** scenes (+ per-wallpaper properties), **all Rainmeter widgets**, **Weyv Desktop Lyrics**, and **Zen Browser** themes instantaneously from your Numpad inside a single **`~1.3 MB`** standalone `.exe` (`~3 MB` idle RAM · `0.00%` idle CPU).
 
-[![Version](https://img.shields.io/badge/version-v1.6.0-10b981?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-v1.7.0-10b981?style=flat-square)](https://github.com/yourbodygaurdfr/meld/releases/latest)
+[![Website](https://img.shields.io/badge/website-live-38bdf8?style=flat-square)](https://yourbodygaurdfr.github.io/meld/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0ea5e9?style=flat-square)](#)
-[![Binary Size](https://img.shields.io/badge/binary-~1.00%20MB%20standalone-a855f7?style=flat-square)](#)
+[![Binary Size](https://img.shields.io/badge/binary-~1.3%20MB%20standalone-a855f7?style=flat-square)](#)
 [![Idle CPU](https://img.shields.io/badge/idle%20CPU-0.00%25-22c55e?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
 
@@ -177,6 +178,17 @@ meld/
     ├── ci.yml                # Automated build & artifact upload on every push/PR
     └── release.yml           # Automated GitHub Release publisher on `v*` tags
 ```
+
+---
+
+## Contact & Bug Reporting
+
+Found a bug or want to reach out to the creator? Report bugs directly via email or connect on social media:
+
+- **Bug Reports & Email**: [`yourbodygaurdfr@gmail.com`](mailto:yourbodygaurdfr@gmail.com) · [`smithaedu2020@gmail.com`](mailto:smithaedu2020@gmail.com)
+- **Instagram**: [`@yourbodygaurdfr`](https://www.instagram.com/yourbodygaurdfr/) · [`@highyuji`](https://www.instagram.com/highyuji/)
+- **YouTube**: [Official Channel](https://www.youtube.com/channel/UCuO-Ojl69dhl3EAnnM2Wx4w)
+- **Discord**: `yourbodygaurdfr`
 
 ---
 

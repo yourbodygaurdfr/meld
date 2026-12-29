@@ -12,7 +12,7 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, BOOL, HWND, INVALID_HANDLE_VALUE, LPARAM, MAX_PATH, POINT, RECT,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors,
     EnumDisplaySettingsW, GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromPoint,
     MonitorFromWindow, ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DEVMODEW, DIB_RGB_COLORS, ENUM_CURRENT_SETTINGS, HALFTONE, HDC,
@@ -38,9 +38,9 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetCursorPos, GetSystemMetrics, GetWindowRect, GetWindowTextW,
-    IsWindowVisible, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    EnumChildWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetSystemMetrics,
+    GetWindowRect, GetWindowTextW, IsWindowVisible, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 pub fn wide_null(s: &str) -> Vec<u16> {
@@ -52,7 +52,7 @@ fn from_wide(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..end])
 }
 
-fn expand_env_vars(raw: &str) -> String {
+pub fn expand_env_vars(raw: &str) -> String {
     let mut out = raw.to_string();
     for var in ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "PUBLIC", "OneDrive"] {
         let token = format!("%{}%", var);
@@ -68,6 +68,10 @@ fn expand_env_vars(raw: &str) -> String {
         }
     }
     out
+}
+
+pub fn detect_running_process_exe(names: &[&str]) -> Option<PathBuf> {
+    find_running_process_path(names)
 }
 
 fn find_running_process_path(names: &[&str]) -> Option<PathBuf> {
@@ -241,13 +245,7 @@ pub fn detect_rainmeter_exe(override_path: Option<&str>) -> Option<PathBuf> {
 }
 
 pub fn wall_cache_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("TEMP"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("Meld").join("wall_cache");
-    let _ = fs::create_dir_all(&dir);
-    dir
+    crate::pkg_unpack::wall_cache_v2_dir()
 }
 
 /// Reads Wallpaper Engine's own `config.json` (`selectedwallpapers.Monitor0.file`) to find
@@ -344,22 +342,139 @@ pub fn check_we_adjusts_windows_color(we_exe: Option<&Path>) -> bool {
     false
 }
 
-/// Captures a clean proportional BMP snapshot of Wallpaper Engine's FULL physical desktop surface
-/// (`1920x1080` even at `110%` / `125%` / `150%` Windows DPI scaling — zero right/bottom cropping!).
+unsafe extern "system" fn collect_child_renderer_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let vec_ptr = lparam as *mut Vec<HWND>;
+    if vec_ptr.is_null() || hwnd.is_null() {
+        return 1;
+    }
+    if IsWindowVisible(hwnd) == 0 {
+        return 1;
+    }
+    let mut cls_buf = [0u16; 128];
+    let len = GetClassNameW(hwnd, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
+    let cls = if len > 0 {
+        String::from_utf16_lossy(&cls_buf[..len as usize]).to_ascii_lowercase()
+    } else {
+        String::new()
+    };
+    // NEVER include Windows Desktop Icon list views!
+    if cls.contains("shelldll_defview")
+        || cls.contains("syslistview32")
+        || cls.contains("sysheader32")
+    {
+        return 1;
+    }
+    let mut rc: RECT = std::mem::zeroed();
+    let _ = GetWindowRect(hwnd, &mut rc);
+    if (rc.right - rc.left) >= 320 && (rc.bottom - rc.top) >= 200 {
+        (*vec_ptr).push(hwnd);
+    }
+    1
+}
+
+unsafe fn collect_wallpaper_only_hwnds() -> Vec<HWND> {
+    let mut candidates: Vec<HWND> = Vec::new();
+    let defview_cls = wide_null("SHELLDLL_DefView");
+    let progman = FindWindowW(wide_null("Progman").as_ptr(), std::ptr::null());
+    if !progman.is_null() {
+        EnumChildWindows(
+            progman,
+            Some(collect_child_renderer_cb),
+            &mut candidates as *mut Vec<HWND> as LPARAM,
+        );
+    }
+
+    let mut w_hwnd: HWND = std::ptr::null_mut();
+    let w_cls = wide_null("WorkerW");
+    loop {
+        w_hwnd = FindWindowExW(std::ptr::null_mut(), w_hwnd, w_cls.as_ptr(), std::ptr::null());
+        if w_hwnd.is_null() {
+            break;
+        }
+        if IsWindowVisible(w_hwnd) == 0 {
+            continue;
+        }
+        EnumChildWindows(
+            w_hwnd,
+            Some(collect_child_renderer_cb),
+            &mut candidates as *mut Vec<HWND> as LPARAM,
+        );
+        // Only consider top-level WorkerW itself if it does NOT host SHELLDLL_DefView (desktop icons)
+        let hosts_icons =
+            !FindWindowExW(w_hwnd, std::ptr::null_mut(), defview_cls.as_ptr(), std::ptr::null())
+                .is_null();
+        if !hosts_icons {
+            candidates.push(w_hwnd);
+        }
+    }
+    candidates
+}
+
+fn fallback_windows_static_wallpaper() -> Option<PathBuf> {
+    if let Some(wp) = read_reg_string(HKEY_CURRENT_USER, "Control Panel\\Desktop", "WallPaper") {
+        let p = PathBuf::from(wp.trim());
+        if p.is_file() {
+            if let Ok(m) = p.metadata() {
+                if m.len() > 16_384 {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let trans = PathBuf::from(appdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Themes")
+            .join("TranscodedWallpaper");
+        if trans.is_file() {
+            if let Ok(bytes) = fs::read(&trans) {
+                if bytes.len() > 16_384 {
+                    let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+                        "png"
+                    } else if bytes.starts_with(b"BM") {
+                        "bmp"
+                    } else {
+                        "jpg"
+                    };
+                    let out = wall_cache_dir().join(format!("win_transcoded.{}", ext));
+                    if fs::write(&out, &bytes).is_ok() {
+                        return Some(out);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Captures strictly the child wallpaper renderer surface (`Progman` / `WorkerW` wallpaper host windows ONLY)
+/// via `PrintWindow(..., PW_RENDERFULLCONTENT)` — NEVER `BitBlt(root_dc)`!
+/// Guarantees open foreground apps (Meld Studio, File Explorer, browsers) and Rainmeter widgets NEVER appear in the preview!
 pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
     let safe_key: String = workshop_or_key
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    let out_path = wall_cache_dir().join(format!("{}_live.bmp", safe_key));
+    let out_path = wall_cache_dir().join(format!("{}_renderer.bmp", safe_key));
 
     unsafe {
-        let root_dc = GetDC(std::ptr::null_mut());
-        if root_dc.is_null() {
-            return None;
+        let candidates = collect_wallpaper_only_hwnds();
+        if candidates.is_empty() {
+            return fallback_windows_static_wallpaper();
         }
 
-        // Always query true unvirtualized physical framebuffer resolution (e.g. 1920x1080 even at 110% DPI)
+        let root_dc = GetDC(std::ptr::null_mut());
+        if root_dc.is_null() {
+            return fallback_windows_static_wallpaper();
+        }
+
         let (mut sw, mut sh) = screen_dimensions();
         let dc_w = GetDeviceCaps(root_dc, DESKTOPHORZRES);
         let dc_h = GetDeviceCaps(root_dc, DESKTOPVERTRES);
@@ -370,11 +485,9 @@ pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
             sh = dc_h;
         }
 
-        let dst_w = 960i32;
-        let dst_h = (((dst_w as f32) * (sh as f32) / (sw as f32)).round() as i32)
-            .clamp(360, 960);
+        let dst_w = 1280i32;
+        let dst_h = (((dst_w as f32) * (sh as f32) / (sw as f32)).round() as i32).clamp(360, 1080);
 
-        let progman = FindWindowW(wide_null("Progman").as_ptr(), std::ptr::null());
         let src_dc = CreateCompatibleDC(root_dc);
         let dst_dc = CreateCompatibleDC(root_dc);
 
@@ -426,77 +539,47 @@ pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
         );
 
         let mut ok = false;
-        if !src_bm.is_null() && !dst_bm.is_null() && !dst_bits.is_null() {
+        if !src_bm.is_null() && !dst_bm.is_null() && !src_bits.is_null() && !dst_bits.is_null() {
             let old_s = SelectObject(src_dc, src_bm as *mut c_void);
             let old_d = SelectObject(dst_dc, dst_bm as *mut c_void);
-
-            let mut captured = false;
-            if !progman.is_null() {
-                let mut prc: RECT = std::mem::zeroed();
-                let _ = GetWindowRect(progman, &mut prc);
-                // Only use PrintWindow if Progman spans the full physical width; otherwise BitBlt full root_dc
-                if (prc.right - prc.left) >= sw - 4 && (prc.bottom - prc.top) >= sh - 4 {
-                    captured = PrintWindow(progman, src_dc, PW_RENDERFULLCONTENT) != 0;
-                }
-            }
-            if !captured {
-                let _ = BitBlt(src_dc, 0, 0, sw, sh, root_dc, 0, 0, SRCCOPY);
-            }
-
             SetStretchBltMode(dst_dc, HALFTONE as i32);
-            let _ = StretchBlt(dst_dc, 0, 0, dst_w, dst_h, src_dc, 0, 0, sw, sh, SRCCOPY);
+            let src_bytes_len = (((sw * 3 + 3) & !3) as usize) * (sh as usize);
 
-            let pixel_slice = std::slice::from_raw_parts(dst_bits as *const u8, img_bytes_len);
-            let non_black = pixel_slice.iter().step_by(97).any(|&b| b > 14);
-            if !non_black {
-                let mut w_hwnd: HWND = std::ptr::null_mut();
-                let w_cls = wide_null("WorkerW");
-                let mut found_worker = false;
-                loop {
-                    w_hwnd = FindWindowExW(std::ptr::null_mut(), w_hwnd, w_cls.as_ptr(), std::ptr::null());
-                    if w_hwnd.is_null() {
-                        break;
-                    }
-                    if IsWindowVisible(w_hwnd) != 0
-                        && PrintWindow(w_hwnd, src_dc, PW_RENDERFULLCONTENT) != 0
-                    {
-                        let _ = StretchBlt(dst_dc, 0, 0, dst_w, dst_h, src_dc, 0, 0, sw, sh, SRCCOPY);
-                        let px2 = std::slice::from_raw_parts(dst_bits as *const u8, img_bytes_len);
-                        if px2.iter().step_by(97).any(|&b| b > 14) {
-                            found_worker = true;
+            for cand_hwnd in candidates {
+                let mut crc: RECT = std::mem::zeroed();
+                let _ = GetWindowRect(cand_hwnd, &mut crc);
+                let cw = (crc.right - crc.left).clamp(320, sw);
+                let ch = (crc.bottom - crc.top).clamp(200, sh);
+
+                std::ptr::write_bytes(src_bits as *mut u8, 0, src_bytes_len);
+                if PrintWindow(cand_hwnd, src_dc, PW_RENDERFULLCONTENT) != 0 {
+                    let _ = StretchBlt(dst_dc, 0, 0, dst_w, dst_h, src_dc, 0, 0, cw, ch, SRCCOPY);
+                    let px = std::slice::from_raw_parts(dst_bits as *const u8, img_bytes_len);
+                    let non_dark_samples = px.iter().step_by(97).filter(|&&b| b > 14).count();
+                    if non_dark_samples >= 12 {
+                        let file_size = (14 + 40 + img_bytes_len) as u32;
+                        let mut bmp = Vec::with_capacity(file_size as usize);
+                        bmp.extend_from_slice(b"BM");
+                        bmp.extend_from_slice(&file_size.to_le_bytes());
+                        bmp.extend_from_slice(&0u32.to_le_bytes());
+                        bmp.extend_from_slice(&54u32.to_le_bytes());
+                        bmp.extend_from_slice(&40u32.to_le_bytes());
+                        bmp.extend_from_slice(&dst_w.to_le_bytes());
+                        bmp.extend_from_slice(&dst_h.to_le_bytes());
+                        bmp.extend_from_slice(&1u16.to_le_bytes());
+                        bmp.extend_from_slice(&24u16.to_le_bytes());
+                        bmp.extend_from_slice(&0u32.to_le_bytes());
+                        bmp.extend_from_slice(&(img_bytes_len as u32).to_le_bytes());
+                        bmp.extend_from_slice(&0i32.to_le_bytes());
+                        bmp.extend_from_slice(&0i32.to_le_bytes());
+                        bmp.extend_from_slice(&0u32.to_le_bytes());
+                        bmp.extend_from_slice(&0u32.to_le_bytes());
+                        bmp.extend_from_slice(px);
+                        if fs::write(&out_path, bmp).is_ok() {
+                            ok = true;
                             break;
                         }
                     }
-                }
-                if !found_worker {
-                    let _ = BitBlt(src_dc, 0, 0, sw, sh, root_dc, 0, 0, SRCCOPY);
-                    let _ = StretchBlt(dst_dc, 0, 0, dst_w, dst_h, src_dc, 0, 0, sw, sh, SRCCOPY);
-                }
-            }
-
-            let final_px = std::slice::from_raw_parts(dst_bits as *const u8, img_bytes_len);
-            if final_px.iter().step_by(97).any(|&b| b > 8) {
-                let file_size = (14 + 40 + img_bytes_len) as u32;
-                let mut bmp = Vec::with_capacity(file_size as usize);
-                bmp.extend_from_slice(b"BM");
-                bmp.extend_from_slice(&file_size.to_le_bytes());
-                bmp.extend_from_slice(&0u32.to_le_bytes());
-                bmp.extend_from_slice(&54u32.to_le_bytes());
-                bmp.extend_from_slice(&40u32.to_le_bytes());
-                bmp.extend_from_slice(&dst_w.to_le_bytes());
-                bmp.extend_from_slice(&dst_h.to_le_bytes());
-                bmp.extend_from_slice(&1u16.to_le_bytes());
-                bmp.extend_from_slice(&24u16.to_le_bytes());
-                bmp.extend_from_slice(&0u32.to_le_bytes());
-                bmp.extend_from_slice(&(img_bytes_len as u32).to_le_bytes());
-                bmp.extend_from_slice(&0i32.to_le_bytes());
-                bmp.extend_from_slice(&0i32.to_le_bytes());
-                bmp.extend_from_slice(&0u32.to_le_bytes());
-                bmp.extend_from_slice(&0u32.to_le_bytes());
-                bmp.extend_from_slice(final_px);
-
-                if fs::write(&out_path, bmp).is_ok() {
-                    ok = true;
                 }
             }
 
@@ -517,7 +600,7 @@ pub fn capture_live_wallpaper_bmp(workshop_or_key: &str) -> Option<PathBuf> {
         if ok {
             Some(out_path)
         } else {
-            None
+            fallback_windows_static_wallpaper()
         }
     }
 }
@@ -652,11 +735,10 @@ fn extract_scene_pkg_artwork(folder: &Path, folder_id: &str) -> Option<PathBuf> 
     None
 }
 
-/// Resolves the REAL wallpaper media (full-res video `.mp4`/`.webm`, real background image, live desktop capture, or extracted `scene.pkg` artwork)
-/// so we don't rely on Wallpaper Engine's square `preview.gif`!
+/// Resolves the REAL wallpaper media (full-res video `.mp4`/`.webm`, real background image, unpacked `scene.pkg` video/texture, or clean renderer capture)
+/// so we NEVER rely on Wallpaper Engine's square `preview.gif` and NEVER capture open foreground windows!
 pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str) -> (String, Option<PathBuf>) {
-    // 1. Check if we already captured a live 16:9 desktop render of this wallpaper!
-    let live_bmp = wall_cache_dir().join(format!("{}_live.bmp", folder_id));
+    let renderer_bmp = wall_cache_dir().join(format!("{}_renderer.bmp", folder_id));
 
     let main_file = val.get("file").and_then(|v| v.as_str()).unwrap_or("");
     let wp_type = val
@@ -678,7 +760,7 @@ pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str)
             || l.ends_with(".bmp")
     };
 
-    // Direct video file in project.json -> stream the ACTUAL live video wallpaper!
+    // 1. Direct video file in project.json -> stream the ACTUAL live video wallpaper!
     if !main_file.is_empty() && is_video_ext(main_file) {
         let vp = folder.join(main_file);
         if vp.is_file() {
@@ -686,7 +768,7 @@ pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str)
         }
     }
 
-    // Direct image file in project.json
+    // 2. Direct image file in project.json
     if !main_file.is_empty() && is_img_ext(main_file) && !main_file.to_ascii_lowercase().starts_with("preview.") {
         let ip = folder.join(main_file);
         if ip.is_file() {
@@ -694,7 +776,7 @@ pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str)
         }
     }
 
-    // Check folder for any full-res .mp4 / .webm video or non-preview background image
+    // 3. Check folder for any full-res .mp4 / .webm video or non-preview background image
     if let Ok(entries) = fs::read_dir(folder) {
         let mut largest_img: Option<(u64, PathBuf)> = None;
         for entry in entries.flatten() {
@@ -722,14 +804,22 @@ pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str)
         }
     }
 
-    // If we have a live desktop capture of this scene, use that!
-    if live_bmp.is_file() {
-        return ("image".into(), Some(live_bmp));
+    // 4. Unpack `scene.pkg` (`PKGV` + `TEXV0005` decoder) -> extracts embedded 4K `.mp4`/`.webm` video OR full-res base texture!
+    let pkg_file = folder.join("scene.pkg");
+    if pkg_file.is_file() {
+        if let Some((pkg_mtype, pkg_media)) =
+            crate::pkg_unpack::extract_scene_pkg_media(&pkg_file, folder_id)
+        {
+            return (pkg_mtype, Some(pkg_media));
+        }
+        if let Some(pkg_art) = extract_scene_pkg_artwork(folder, folder_id) {
+            return ("image".into(), Some(pkg_art));
+        }
     }
 
-    // Otherwise extract real widescreen background artwork from scene.pkg!
-    if let Some(pkg_art) = extract_scene_pkg_artwork(folder, folder_id) {
-        return ("image".into(), Some(pkg_art));
+    // 5. Clean child-HWND renderer snapshot (zero foreground windows, zero Rainmeter widgets)
+    if renderer_bmp.is_file() {
+        return ("image".into(), Some(renderer_bmp));
     }
 
     (wp_type, None)
@@ -796,23 +886,27 @@ pub fn scan_wallpapers(we_exe: Option<&Path>, active_pj: Option<&Path>) -> Vec<D
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "local".into());
 
-            // If this wallpaper is currently active on the user's desktop and has no live capture yet, capture one!
-            if let Some(act) = active_pj {
-                if act.to_string_lossy().eq_ignore_ascii_case(&pj.to_string_lossy()) {
-                    let live_bmp = wall_cache_dir().join(format!("{}_live.bmp", folder_id));
-                    if !live_bmp.is_file() {
-                        let _ = capture_live_wallpaper_bmp(&folder_id);
-                    }
-                }
-            }
-
             let preview_file = val
                 .get("preview")
                 .and_then(|v| v.as_str())
                 .map(|p| folder.join(p))
                 .filter(|p| p.is_file());
 
-            let (media_type, real_media) = resolve_real_wallpaper_media(&folder, &val, &folder_id);
+            let (mut media_type, mut real_media) =
+                resolve_real_wallpaper_media(&folder, &val, &folder_id);
+
+            // Only attempt clean child-renderer PrintWindow if no direct video/image/scene.pkg asset was found
+            if real_media.is_none() {
+                if let Some(act) = active_pj {
+                    if act.to_string_lossy().eq_ignore_ascii_case(&pj.to_string_lossy()) {
+                        if let Some(clean_bmp) = capture_live_wallpaper_bmp(&folder_id) {
+                            media_type = "image".into();
+                            real_media = Some(clean_bmp);
+                        }
+                    }
+                }
+            }
+
             let pj_str = pj.to_string_lossy().to_string();
             let prev_str = preview_file.map(|p| p.to_string_lossy().to_string());
             let real_str = real_media.map(|p| p.to_string_lossy().to_string());
@@ -842,6 +936,7 @@ pub fn scan_wallpapers(we_exe: Option<&Path>, active_pj: Option<&Path>) -> Vec<D
                 preview_image_path: prev_str,
                 real_media_path: real_str,
                 media_type,
+                provider: "wallpaper_engine".into(),
             });
         }
     }
@@ -859,7 +954,8 @@ struct IniSkinState {
 /// Gives us:
 /// 1. Exact full `.ini` file path of every loaded skin (`GetWindowTextW`)
 /// 2. Exact live dragged `(rc.left, rc.top)` pixel coordinates (`GetWindowRect`)
-/// 3. Automatic discovery of custom/OneDrive `Skins` root directories!
+/// 3. Transparent 32-bit RGBA `.png` live widget snapshot (`capture_rainmeter_hwnd_png`)
+/// 4. Automatic discovery of custom/OneDrive `Skins` root directories!
 fn enumerate_live_rainmeter_windows() -> (Vec<(PathBuf, i32, i32, i32, i32)>, Vec<PathBuf>) {
     let mut live = Vec::new();
     let mut deduced_roots = Vec::new();
@@ -883,6 +979,9 @@ fn enumerate_live_rainmeter_windows() -> (Vec<(PathBuf, i32, i32, i32, i32)>, Ve
             let _ = GetWindowRect(hwnd, &mut rc);
             let w = (rc.right - rc.left).max(24);
             let h = (rc.bottom - rc.top).max(16);
+
+            // Capture real transparent PNG render of this active Rainmeter widget!
+            let _ = crate::skin_render::capture_rainmeter_hwnd_png(hwnd, w, h, &full_ini_str);
 
             // Deduce `...\Skins\` ancestor directory if present in path
             let mut anc = ini_path.parent();
@@ -1136,6 +1235,9 @@ fn walk_skins_dir(
                         }
                     };
 
+                let has_live_preview =
+                    crate::skin_render::cached_skin_png_path(&full_str).is_some();
+
                 out.push(DiscoveredSkin {
                     root_suite: root_suite.clone(),
                     config_name: config_name.clone(),
@@ -1146,6 +1248,7 @@ fn walk_skins_dir(
                     window_y: wy,
                     window_w: ww,
                     window_h: wh,
+                    has_live_preview,
                 });
             }
         }
@@ -1222,6 +1325,8 @@ pub fn capture_live_rainmeter_skins(
                     .unwrap_or_else(|| "CustomSkin".into());
             }
             let suite = cfg_name.split('\\').next().unwrap_or(&cfg_name).to_string();
+            let has_live_preview =
+                crate::skin_render::cached_skin_png_path(&full_str).is_some();
             discovered.push(DiscoveredSkin {
                 root_suite: suite,
                 config_name: cfg_name,
@@ -1232,6 +1337,7 @@ pub fn capture_live_rainmeter_skins(
                 window_y: *y,
                 window_w: *w,
                 window_h: *h,
+                has_live_preview,
             });
         }
     }
@@ -1298,8 +1404,8 @@ fn default_or_parsed_skin_dimensions(config_name: &str, ini_path: &Path) -> (i32
     }
 }
 
-/// Captures the ENTIRE current live Windows Desktop state (active Wallpaper Engine wallpaper +
-/// real wallpaper capture + all placed Rainmeter skins & exact coordinates + live Weyv Lyrics layout)
+/// Captures the ENTIRE current live Windows Desktop state (active Wallpaper Engine OR Lively Wallpaper +
+/// clean wallpaper media + all placed Rainmeter skins & exact coordinates + live Weyv Lyrics layout)
 /// so the user can arrange their desktop first and save it as a Theme in 1 click!
 pub fn capture_active_desktop_snapshot(cfg: &PersistedConfig) -> ActiveDesktopSnapshot {
     let primary = primary_display_info();
@@ -1311,30 +1417,49 @@ pub fn capture_active_desktop_snapshot(cfg: &PersistedConfig) -> ActiveDesktopSn
     let mut wp_real_media = String::new();
     let mut wp_media_type = "scene".to_string();
 
-    if let Some((pj_path, title)) = detect_active_wallpaper_project(we.as_deref()) {
-        wp_pj_str = pj_path.to_string_lossy().to_string();
-        wp_title = title;
-        if let Some(folder) = pj_path.parent() {
-            let folder_id = folder
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "active".into());
-            // Capture a fresh live frame of the desktop wallpaper right now!
-            let live_capture = capture_live_wallpaper_bmp(&folder_id);
-            let val = fs::read_to_string(&pj_path)
-                .ok()
-                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                .unwrap_or(Value::Null);
-            let (mtype, rpath) = resolve_real_wallpaper_media(folder, &val, &folder_id);
-            wp_media_type = mtype;
-            if let Some(rp) = rpath.or(live_capture) {
-                wp_real_media = rp.to_string_lossy().to_string();
+    if cfg.settings.wallpaper_provider == "lively" {
+        if let Some((info_path, title)) = crate::lively::detect_active_lively_wallpaper() {
+            wp_pj_str = info_path.to_string_lossy().to_string();
+            wp_title = title;
+            let all_lively = crate::lively::scan_lively_wallpapers();
+            if let Some(found) = all_lively.into_iter().find(|w| {
+                w.project_json_path
+                    .as_deref()
+                    .map(|p| p.eq_ignore_ascii_case(&wp_pj_str))
+                    .unwrap_or(false)
+            }) {
+                wp_media_type = found.media_type;
+                if let Some(rm_path) = found.real_media_path {
+                    wp_real_media = rm_path;
+                }
             }
         }
-    } else if let Some(live_bmp) = capture_live_wallpaper_bmp("desktop_current") {
-        wp_title = "Captured Desktop Wallpaper".into();
-        wp_media_type = "image".into();
-        wp_real_media = live_bmp.to_string_lossy().to_string();
+    }
+
+    if wp_pj_str.is_empty() {
+        if let Some((pj_path, title)) = detect_active_wallpaper_project(we.as_deref()) {
+            wp_pj_str = pj_path.to_string_lossy().to_string();
+            wp_title = title;
+            if let Some(folder) = pj_path.parent() {
+                let folder_id = folder
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "active".into());
+                let val = fs::read_to_string(&pj_path)
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                    .unwrap_or(Value::Null);
+                let (mtype, rpath) = resolve_real_wallpaper_media(folder, &val, &folder_id);
+                wp_media_type = mtype;
+                if let Some(rp) = rpath.or_else(|| capture_live_wallpaper_bmp(&folder_id)) {
+                    wp_real_media = rp.to_string_lossy().to_string();
+                }
+            }
+        } else if let Some(live_bmp) = capture_live_wallpaper_bmp("desktop_current") {
+            wp_title = "Captured Desktop Wallpaper".into();
+            wp_media_type = "image".into();
+            wp_real_media = live_bmp.to_string_lossy().to_string();
+        }
     }
 
     let suggested_accent = crate::wallpaper_color::resolve_wallpaper_singular_color(
@@ -1695,14 +1820,23 @@ pub fn build_system_info(cfg: &PersistedConfig) -> NativeSystemInfo {
     let primary = displays[0].clone();
     let (vx, vy, vw, vh) = virtual_desktop_bounds(&displays);
     let we = detect_wallpaper_engine_exe(Some(&cfg.settings.custom_wallpaper_exe));
+    let lv = crate::lively::detect_lively_exe(Some(&cfg.settings.custom_lively_exe));
     let rm = detect_rainmeter_exe(Some(&cfg.settings.custom_rainmeter_exe));
     let we_adjusts_color = check_we_adjusts_windows_color(we.as_deref());
-    let active_wp = detect_active_wallpaper_project(we.as_deref());
+
+    let active_wp = if cfg.settings.wallpaper_provider == "lively" {
+        crate::lively::detect_active_lively_wallpaper()
+            .or_else(|| detect_active_wallpaper_project(we.as_deref()))
+    } else {
+        detect_active_wallpaper_project(we.as_deref())
+            .or_else(crate::lively::detect_active_lively_wallpaper)
+    };
 
     let wallpapers = scan_wallpapers(
         we.as_deref(),
         active_wp.as_ref().map(|(p, _)| p.as_path()),
     );
+    let lively_wallpapers = crate::lively::scan_lively_wallpapers();
 
     let custom_skins = if cfg.settings.custom_skins_dir.is_empty() {
         None
@@ -1757,6 +1891,9 @@ pub fn build_system_info(cfg: &PersistedConfig) -> NativeSystemInfo {
         wallpaper_engine_exe: we
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default(),
+        lively_exe: lv
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default(),
         rainmeter_exe: rm
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default(),
@@ -1773,6 +1910,7 @@ pub fn build_system_info(cfg: &PersistedConfig) -> NativeSystemInfo {
         active_wallpaper_color,
         settings: cfg.settings.clone(),
         discovered_wallpapers: wallpapers,
+        lively_wallpapers,
         discovered_skins: skins,
     }
 }

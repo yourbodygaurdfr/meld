@@ -18,6 +18,13 @@
   }
 }
 
+/* Meld v1.7.0 Fluid Spring & Micro-Interaction Motion Engine */
+:root {
+  --meld-spring-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --meld-spring-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --meld-smooth-quint: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 @keyframes shrinkBar {
   from {
     transform: scaleX(1);
@@ -26,6 +33,146 @@
   to {
     transform: scaleX(0);
     opacity: 0.25;
+  }
+}
+
+@keyframes meldTabEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.988);
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes meldModalBackdrop {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes meldModalPop {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.945);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes meldStageMorph {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes meldCardReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes meldAmbientBreath {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.035);
+  }
+}
+
+.meld-tab-panel {
+  animation: meldTabEnter 340ms var(--meld-spring-out) both;
+  will-change: transform, opacity;
+}
+
+.meld-modal-backdrop {
+  animation: meldModalBackdrop 220ms ease-out both;
+}
+
+.meld-modal-pop {
+  animation: meldModalPop 360ms var(--meld-smooth-quint) both;
+  will-change: transform, opacity;
+}
+
+.meld-stage-morph {
+  animation: meldStageMorph 380ms var(--meld-spring-out) both;
+}
+
+.meld-card-hover {
+  transition:
+    transform 260ms var(--meld-spring-out),
+    background-color 220ms ease,
+    border-color 220ms ease,
+    box-shadow 260ms var(--meld-spring-out);
+}
+.meld-card-hover:hover {
+  transform: translateY(-1.5px);
+}
+.meld-card-hover:active {
+  transform: translateY(0) scale(0.982);
+}
+
+.meld-press {
+  transition:
+    transform 220ms var(--meld-spring-overshoot),
+    background-color 200ms ease,
+    border-color 200ms ease,
+    box-shadow 220ms ease,
+    opacity 200ms ease;
+}
+.meld-press:hover {
+  transform: translateY(-1px);
+}
+.meld-press:active {
+  transform: scale(0.955);
+}
+
+.meld-switch-thumb {
+  transition:
+    left 260ms var(--meld-spring-overshoot),
+    transform 240ms var(--meld-spring-overshoot),
+    background-color 200ms ease;
+}
+
+.meld-ambient-glow {
+  animation: meldAmbientBreath 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meld-tab-panel,
+  .meld-modal-backdrop,
+  .meld-modal-pop,
+  .meld-stage-morph,
+  .meld-ambient-glow {
+    animation: none !important;
+  }
+  .meld-card-hover,
+  .meld-press,
+  .meld-switch-thumb {
+    transition-duration: 80ms !important;
   }
 }
 

@@ -1,8 +1,8 @@
 [package]
 name = "meld"
-version = "1.6.2"
+version = "1.7.0"
 edition = "2021"
-description = "Ultra-lightweight Desktop Theme Deck for Wallpaper Engine, Rainmeter & Windows Accent Colors"
+description = "Ultra-lightweight Desktop Theme Deck for Wallpaper Engine, Lively Wallpaper, Rainmeter & Windows Accent Colors"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }

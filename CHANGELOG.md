@@ -2,6 +2,27 @@
 
 All notable changes to **Meld** are documented in this file.
 
+## [1.7.0] - 2026-11-22
+
+### Added
+- **Lively Wallpaper Compatibility & Exclusive Engine Toggle (`Settings -> Meld & Deck`)**:
+  - Full auto-discovery of installed **Lively Wallpaper** libraries (`%LOCALAPPDATA%\Lively Wallpaper` & Microsoft Store container), live wallpaper switching (`setwp`), per-wallpaper `LivelyProperties.json` property application (`setprop`), audio control, and screensaver triggering.
+  - Mutually exclusive engine toggle between **Wallpaper Engine** and **Lively Wallpaper** — switching engines cleanly unloads the inactive wallpaper backend so only one runs at a time.
+- **Per-Theme Wallpaper Properties Inspector (`Wallpaper` Tab)**:
+  - Inspects and edits all custom wallpaper properties (`color` with 1-click *Match Theme Accent*, `slider`, `bool`, `combo`, `text`, plus per-theme playback speed, mute, and target monitor) right under the wallpaper gallery inside each theme, persisted per theme and pushed live.
+- **Dedicated `Wallpaper Global Settings` Tab (`Settings -> Wallpaper Global`)**:
+  - System-wide (non-per-theme) controls for **Lockscreen Image Override**, **Static Windows Wallpaper Override**, **Live Wallpaper Screensaver** (enable + idle timeout + 1-click preview), **Target FPS**, **MSAA**, **Post-Processing**, **Texture Resolution**, **Multi-Monitor Layout**, **Master Volume**, and **Global App/Battery Pause Rules**.
+- **Fluid Spring UI Animations**:
+  - Added spring-physics transitions (`meld-tab-panel`, `meld-modal-pop`, `meld-card-hover`, `meld-press`, `meld-switch-thumb`, `meld-stage-morph`) with `prefers-reduced-motion` support across Meld Studio.
+
+### Fixed
+- **Pure Wallpaper-Layer Preview (Zero Foreground Windows, Zero Widgets, Never `preview.gif`)**:
+  - Removed root-desktop `BitBlt(GetDC(NULL))` screen capture and `.gif` stage fallbacks. Meld now streams native `.mp4`/`.webm` video, unpacks widescreen textures directly from Wallpaper Engine `scene.pkg` (`PKGV` + `TEXV0005` `PNG`/`JPEG`/`MP4`/`LZ4`/`DXT1`/`DXT5`/`RGBA`), or captures strictly the isolated wallpaper renderer child `HWND` via `PrintWindow` — never capturing Meld, File Explorer, or Rainmeter skins on top.
+- **Full-Fidelity Rainmeter Widget Rendering for All Skins**:
+  - Every Rainmeter widget (not just `Mond`) now renders like it appears on the desktop via transparent `RainmeterMeterWindow` `PrintWindow` PNG snapshots (with Windows 11 `UpdateLayeredWindow` exterior alpha flood-fill + premultiplied fringe recovery) and a native `.ini` meter blueprint parser (`String`, `Image`, `Shape`, `Bar`, `Roundline`).
+
+---
+
 ## [1.6.0] - 2026-11-22
 
 ### Added

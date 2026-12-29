@@ -473,16 +473,26 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
     };
   }, [sceneId, speed, customImageUrl, customVideoUrl, compact]);
 
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      const clamped = Math.max(0.25, Math.min(3.0, speed || 1.0));
+      videoRef.current.playbackRate = clamped;
+    }
+  }, [speed, customVideoUrl]);
+
   if (customVideoUrl) {
     return (
       <video
+        ref={videoRef}
         key={customVideoUrl}
         src={customVideoUrl}
         autoPlay
         loop
         muted
         playsInline
-        className="absolute inset-0 w-full h-full object-cover transition-opacity duration-500"
+        className="meld-stage-morph absolute inset-0 w-full h-full object-cover"
       />
     );
   }
@@ -490,12 +500,13 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
   if (customImageUrl) {
     return (
       <img
+        key={customImageUrl}
         src={customImageUrl}
         alt="Live wallpaper preview"
-        className="absolute inset-0 w-full h-full object-cover transition-opacity duration-500"
+        className="meld-stage-morph absolute inset-0 w-full h-full object-cover"
       />
     );
   }
 
-  return <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block" />;
+  return <canvas ref={canvasRef} className="meld-stage-morph absolute inset-0 w-full h-full block" />;
 };

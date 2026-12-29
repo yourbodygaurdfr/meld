@@ -339,6 +339,14 @@ fn detect_foreground_fullscreen_game() -> Option<HWND> {
 }
 
 fn suspend_active_skins_for_game(cfg: &PersistedConfig) {
+    if cfg.settings.wallpaper_provider == "lively" {
+        let custom_lv = if cfg.settings.custom_lively_exe.is_empty() {
+            None
+        } else {
+            Some(cfg.settings.custom_lively_exe.as_str())
+        };
+        let _ = crate::lively::set_lively_playback_paused(custom_lv, true);
+    }
     let custom_rm = if cfg.settings.custom_rainmeter_exe.is_empty() {
         None
     } else {
@@ -383,6 +391,14 @@ fn suspend_active_skins_for_game(cfg: &PersistedConfig) {
 }
 
 fn restore_suspended_skins(cfg: &PersistedConfig) {
+    if cfg.settings.wallpaper_provider == "lively" {
+        let custom_lv = if cfg.settings.custom_lively_exe.is_empty() {
+            None
+        } else {
+            Some(cfg.settings.custom_lively_exe.as_str())
+        };
+        let _ = crate::lively::set_lively_playback_paused(custom_lv, false);
+    }
     let skins = {
         let Ok(mut guard) = suspended_store().lock() else {
             return;

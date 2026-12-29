@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Settings,
   X,
@@ -13,8 +13,10 @@ import {
   RefreshCw,
   ArrowUpCircle,
   ExternalLink,
+  Sliders,
 } from 'lucide-react';
-import { FeatureSettings, UpdateStatus } from '../types';
+import { FeatureSettings, UpdateStatus, WallpaperProvider } from '../types';
+import { WallpaperGlobalSettingsTab } from './WallpaperGlobalSettingsTab';
 
 interface SettingsModalProps {
   open: boolean;
@@ -25,6 +27,7 @@ interface SettingsModalProps {
   checkingUpdates?: boolean;
   weAdjustsWindowsColor?: boolean;
   detectedWallpaperExe?: string;
+  detectedLivelyExe?: string;
   detectedRainmeterExe?: string;
   detectedWeyvExe?: string;
   weyvRunning?: boolean;
@@ -49,7 +52,7 @@ const ToggleRow: React.FC<{
   badge?: string;
   onChange: (next: boolean) => void;
 }> = ({ title, desc, checked, accentHex, badge, onChange }) => (
-  <div className="flex items-start justify-between gap-4 p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.07] hover:border-white/[0.12] transition-colors">
+  <div className="meld-card-hover flex items-start justify-between gap-4 p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.07] hover:border-white/[0.13]">
     <div className="min-w-0">
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-[12.5px] font-semibold text-white">{title}</span>
@@ -78,7 +81,7 @@ const ToggleRow: React.FC<{
       aria-pressed={checked}
     >
       <span
-        className={`absolute top-[2px] w-4 h-4 rounded-full transition-all shadow ${
+        className={`meld-switch-thumb absolute top-[2px] w-4 h-4 rounded-full shadow ${
           checked ? 'left-[21px] bg-[#0c0f0d]' : 'left-[2px] bg-white/80'
         }`}
       />
@@ -95,6 +98,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   checkingUpdates,
   weAdjustsWindowsColor,
   detectedWallpaperExe,
+  detectedLivelyExe,
   detectedRainmeterExe,
   detectedWeyvExe,
   weyvRunning,
@@ -110,54 +114,184 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenUpdatePrompt,
   onClose,
 }) => {
+  const [settingsTab, setSettingsTab] = useState<'general' | 'wallpaper_global'>('general');
+
   if (!open) return null;
+
+  const activeProvider: WallpaperProvider =
+    settings.wallpaperProvider === 'lively' ? 'lively' : 'wallpaper_engine';
 
   return (
     <div
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md"
+      className="meld-modal-backdrop fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md"
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-[min(720px,calc(100vw-24px))] max-h-[min(86vh,680px)] rounded-[26px] flex flex-col overflow-hidden border border-white/[0.12] shadow-2xl"
+        className="meld-modal-pop w-[min(740px,calc(100vw-24px))] max-h-[min(88vh,700px)] rounded-[26px] flex flex-col overflow-hidden border border-white/[0.12] shadow-2xl"
         style={{
           background: `radial-gradient(420px 180px at 85% 0%, ${accentHex}1c, rgba(14, 17, 15, 0.96) 70%)`,
         }}
       >
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-8 h-8 rounded-xl flex items-center justify-center text-[#0c0f0d]"
-              style={{ backgroundColor: accentHex }}
+        {/* Header + 2-Tab Navigation */}
+        <div className="px-5 pt-4 pb-3 border-b border-white/[0.08] space-y-3 shrink-0">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div
+                className="w-8 h-8 rounded-xl flex items-center justify-center text-[#0c0f0d]"
+                style={{ backgroundColor: accentHex }}
+              >
+                <Settings className="w-4 h-4 stroke-[2.3]" />
+              </div>
+              <div>
+                <h2 className="text-[15px] font-bold text-white tracking-[-0.015em]">
+                  Meld Settings &amp; Engine Control
+                </h2>
+                <p className="text-[11px] text-white/50">
+                  Wallpaper Engine &amp; Lively Wallpaper · Mica For Everyone, Windhawk &amp; Fenn compatible
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.14] flex items-center justify-center text-white/75 cursor-pointer meld-press"
             >
-              <Settings className="w-4 h-4 stroke-[2.3]" />
-            </div>
-            <div>
-              <h2 className="text-[15px] font-bold text-white tracking-[-0.015em]">
-                Meld Settings & Feature Control
-              </h2>
-              <p className="text-[11px] text-white/50">
-                Enable or disable individual subsystems · Mica For Everyone, Windhawk & Fenn compatible
-              </p>
-            </div>
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.14] flex items-center justify-center text-white/75 cursor-pointer transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          {/* Dedicated Settings Tabs: Meld & Deck vs Global Wallpaper Settings */}
+          <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] w-fit">
+            <button
+              type="button"
+              onClick={() => setSettingsTab('general')}
+              className={`px-3.5 py-1.5 rounded-xl text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer meld-press ${
+                settingsTab === 'general' ? 'text-[#0c0f0d] shadow-sm' : 'text-white/70 hover:text-white'
+              }`}
+              style={settingsTab === 'general' ? { backgroundColor: accentHex } : undefined}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Meld &amp; Deck Settings</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsTab('wallpaper_global')}
+              className={`px-3.5 py-1.5 rounded-xl text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer meld-press ${
+                settingsTab === 'wallpaper_global'
+                  ? 'text-[#0c0f0d] shadow-sm'
+                  : 'text-white/70 hover:text-white'
+              }`}
+              style={settingsTab === 'wallpaper_global' ? { backgroundColor: accentHex } : undefined}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>Wallpaper Global Settings</span>
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Body */}
         <div className="p-5 overflow-y-auto space-y-5">
-          {/* Section 1: Mica For Everyone / Windhawk / Fenn Non-Interference */}
-          <div className="space-y-2.5">
+          {settingsTab === 'wallpaper_global' ? (
+            <WallpaperGlobalSettingsTab
+              isNativeApp={isNativeApp}
+              provider={activeProvider}
+              accentHex={accentHex}
+            />
+          ) : (
+            <div className="space-y-5 meld-tab-panel">
+              {/* Section 0: Mutually Exclusive Wallpaper Engine vs Lively Wallpaper Selector */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.14em] text-white/55">
+                    <ImageIcon className="w-3.5 h-3.5" style={{ color: accentHex }} />
+                    <span>Active Wallpaper Backend (Exclusive — Only One Runs at a Time)</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      {
+                        id: 'wallpaper_engine' as WallpaperProvider,
+                        title: 'Wallpaper Engine',
+                        subtitle: detectedWallpaperExe
+                          ? 'Detected · Steam / Workshop'
+                          : isNativeApp
+                            ? 'wallpaper64.exe not detected'
+                            : 'Steam Workshop · Scene & Video',
+                      },
+                      {
+                        id: 'lively' as WallpaperProvider,
+                        title: 'Lively Wallpaper',
+                        subtitle: detectedLivelyExe
+                          ? 'Detected · Open-Source Live Wallpapers'
+                          : isNativeApp
+                            ? 'Lively.exe not detected'
+                            : 'Free & Open Source · Video & Web',
+                      },
+                    ] as const
+                  ).map((prov) => {
+                    const selected = activeProvider === prov.id;
+                    return (
+                      <button
+                        key={prov.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings((prev) => ({
+                            ...prev,
+                            wallpaperProvider: prov.id,
+                          }))
+                        }
+                        className="meld-card-hover p-3.5 rounded-2xl border text-left flex items-center justify-between gap-3 cursor-pointer"
+                        style={{
+                          backgroundColor: selected
+                            ? `${accentHex}1c`
+                            : 'rgba(255,255,255,0.03)',
+                          borderColor: selected ? accentHex : 'rgba(255,255,255,0.08)',
+                        }}
+                        aria-pressed={selected}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[13px] font-bold text-white">{prov.title}</span>
+                            {selected && (
+                              <span
+                                className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded-full text-[#0c0f0d] font-bold"
+                                style={{ backgroundColor: accentHex }}
+                              >
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10.5px] font-mono text-white/55 mt-0.5 truncate">
+                            {prov.subtitle}
+                          </p>
+                        </div>
+                        <div
+                          className="w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0"
+                          style={{
+                            borderColor: selected ? accentHex : 'rgba(255,255,255,0.25)',
+                          }}
+                        >
+                          {selected && (
+                            <div
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{ backgroundColor: accentHex }}
+                            />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Section 1: Mica For Everyone / Windhawk / Fenn Non-Interference */}
+              <div className="space-y-2.5">
             <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.14em] text-white/55">
               <ShieldCheck className="w-3.5 h-3.5" style={{ color: accentHex }} />
               <span>Mica For Everyone · Windhawk · Fenn Protection</span>
@@ -552,7 +686,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[10.5px] font-mono text-white/55 mb-1">
                     Wallpaper Engine Executable
@@ -563,6 +697,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     placeholder={detectedWallpaperExe || 'Auto-detected wallpaper64.exe'}
                     onChange={(e) =>
                       onUpdateSettings((p) => ({ ...p, customWallpaperExe: e.target.value }))
+                    }
+                    className="w-full h-8 px-3 rounded-xl bg-black/35 border border-white/[0.09] text-[11px] font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-white/25"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-mono text-white/55 mb-1">
+                    Lively Wallpaper Executable
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.customLivelyExe || ''}
+                    placeholder={detectedLivelyExe || 'Auto-detected Lively.exe'}
+                    onChange={(e) =>
+                      onUpdateSettings((p) => ({ ...p, customLivelyExe: e.target.value }))
                     }
                     className="w-full h-8 px-3 rounded-xl bg-black/35 border border-white/[0.09] text-[11px] font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-white/25"
                   />
@@ -598,6 +746,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
           </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}

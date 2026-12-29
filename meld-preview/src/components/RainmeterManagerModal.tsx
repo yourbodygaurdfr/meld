@@ -157,11 +157,11 @@ export const RainmeterManagerModal: React.FC<RainmeterManagerModalProps> = ({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md"
+      className="meld-modal-backdrop fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md"
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="w-[min(860px,calc(100vw-24px))] h-[min(86vh,680px)] rounded-[26px] flex flex-col overflow-hidden border border-white/[0.12] shadow-2xl"
+        className="meld-modal-pop w-[min(860px,calc(100vw-24px))] h-[min(86vh,680px)] rounded-[26px] flex flex-col overflow-hidden border border-white/[0.12] shadow-2xl"
         style={{
           background: `radial-gradient(480px 200px at 15% 0%, ${accentHex}1c, rgba(14, 17, 15, 0.96) 70%)`,
         }}
