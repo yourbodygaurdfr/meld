@@ -1,7 +1,7 @@
 use crate::executor::parse_hex_rgb;
 use crate::models::PersistedConfig;
 use crate::osd::{draw_supersampled_text_on_canvas, sdf_round_rect};
-use crate::scanner::{screen_dimensions, wide_null};
+use crate::scanner::{display_for_cursor, wide_null};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -65,6 +65,10 @@ struct PeekState {
     phase: PeekPhase,
     alpha: f32,
     hold_ticks_left: Option<u32>,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: i32,
+    mon_h: i32,
 }
 
 static PEEK_STATE: OnceLock<Mutex<PeekState>> = OnceLock::new();
@@ -170,11 +174,18 @@ fn tile_geometries() -> ([TileGeom; 9], TileGeom) {
     (tiles, zero_geom)
 }
 
-fn render_peek_frame(hwnd: HWND, payload: &PeekPayload, anim_alpha: f32) {
-    let (sw, sh) = screen_dimensions();
-    let x_pos = (sw - PEEK_W) / 2;
+fn render_peek_frame(
+    hwnd: HWND,
+    payload: &PeekPayload,
+    anim_alpha: f32,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: i32,
+    mon_h: i32,
+) {
+    let x_pos = mon_x + (mon_w - PEEK_W) / 2;
     let y_offset = ((1.0 - anim_alpha) * 10.0).round() as i32;
-    let y_pos = (sh - PEEK_H) / 2 - 18 + y_offset;
+    let y_pos = mon_y + (mon_h - PEEK_H) / 2 - 18 + y_offset;
 
     let (tiles, zero_tile) = tile_geometries();
     let card_cx = CARD_X + CARD_W * 0.5;
@@ -582,21 +593,26 @@ unsafe extern "system" fn peek_wnd_proc(
         WM_PEEK_SHOW => {
             if let Some(lock) = PEEK_STATE.get() {
                 if let Ok(mut st) = lock.lock() {
+                    let mon = display_for_cursor();
+                    st.mon_x = mon.x;
+                    st.mon_y = mon.y;
+                    st.mon_w = mon.width;
+                    st.mon_h = mon.height;
                     st.phase = PeekPhase::FadingIn;
                     if st.alpha < 0.08 {
                         st.alpha = 0.08;
                     }
                     st.hold_ticks_left = st.payload.as_ref().and_then(|p| p.auto_dismiss_ticks);
                     PEEK_VISIBLE.store(true, Ordering::Relaxed);
+                    let (mx, my, mw, mh) = (st.mon_x, st.mon_y, st.mon_w, st.mon_h);
                     if let Some(ref p) = st.payload {
-                        render_peek_frame(hwnd, p, st.alpha);
+                        render_peek_frame(hwnd, p, st.alpha, mx, my, mw, mh);
                     }
-                    let (sw, sh) = screen_dimensions();
                     SetWindowPos(
                         hwnd,
                         std::ptr::null_mut(),
-                        (sw - PEEK_W) / 2,
-                        (sh - PEEK_H) / 2 - 18,
+                        mx + (mw - PEEK_W) / 2,
+                        my + (mh - PEEK_H) / 2 - 18,
                         0,
                         0,
                         SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
@@ -620,12 +636,13 @@ unsafe extern "system" fn peek_wnd_proc(
         WM_TIMER if wparam == TIMER_PEEK_ANIM => {
             if let Some(lock) = PEEK_STATE.get() {
                 if let Ok(mut st) = lock.lock() {
+                    let (mx, my, mw, mh) = (st.mon_x, st.mon_y, st.mon_w, st.mon_h);
                     match st.phase {
                         PeekPhase::FadingIn => {
                             st.alpha = (st.alpha + 0.14).min(1.0);
                             let a = st.alpha;
                             if let Some(ref p) = st.payload {
-                                render_peek_frame(hwnd, p, a);
+                                render_peek_frame(hwnd, p, a, mx, my, mw, mh);
                             }
                             if st.alpha >= 1.0 {
                                 st.phase = PeekPhase::Holding;
@@ -655,7 +672,7 @@ unsafe extern "system" fn peek_wnd_proc(
                                 KillTimer(hwnd, TIMER_PEEK_ANIM);
                                 ShowWindow(hwnd, SW_HIDE);
                             } else if let Some(ref p) = st.payload {
-                                render_peek_frame(hwnd, p, a);
+                                render_peek_frame(hwnd, p, a, mx, my, mw, mh);
                             }
                         }
                         PeekPhase::Hidden => {
@@ -710,6 +727,10 @@ pub fn init_peek_hud_window() {
                 phase: PeekPhase::Hidden,
                 alpha: 0.0,
                 hold_ticks_left: None,
+                mon_x: 0,
+                mon_y: 0,
+                mon_w: 1920,
+                mon_h: 1080,
             }));
         }
     }

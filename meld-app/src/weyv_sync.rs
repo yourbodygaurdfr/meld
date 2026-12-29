@@ -1,5 +1,5 @@
 use crate::models::{PersistedConfig, WeyvCapturedLayout};
-use crate::scanner::{screen_dimensions, wide_null};
+use crate::scanner::{display_for_point, primary_display_info, wide_null};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -531,11 +531,95 @@ fn set_json_bool(map: &mut Map<String, Value>, changed: &mut bool, key: &str, ta
 
 const WEYV_BUILTIN_FONTS: &[&str] = &["modern", "condensed", "serif", "mono", "hand"];
 
+static LAST_APPLIED_PHYS_BOX: OnceLock<Mutex<Option<(Option<i32>, Option<i32>, i32, i32)>>> =
+    OnceLock::new();
+
+fn last_applied_phys_box_store(
+) -> &'static Mutex<Option<(Option<i32>, Option<i32>, i32, i32)>> {
+    LAST_APPLIED_PHYS_BOX.get_or_init(|| Mutex::new(None))
+}
+
 #[derive(Clone, Debug, Default)]
 struct DesiredWeyvLayout {
     font: Option<String>,
-    /// `(x, y, width, height, align)`
+    /// Electron/Weyv DIP coordinates `(dip_x, dip_y, dip_width, dip_height, align)` written to `settings.json`
     custom_box: Option<(Option<i32>, Option<i32>, i32, i32, String)>,
+    /// Physical desktop pixel coordinates `(phys_x, phys_y, phys_w, phys_h)` matching Win32 `GetWindowRect`
+    phys_box: Option<(Option<i32>, Option<i32>, i32, i32)>,
+}
+
+/// Converts Meld's physical desktop pixel box `(x_opt, y_opt, w_phys, h_phys)` into Electron/Weyv logical DIPs,
+/// accounting for real-time per-monitor Windows Scale % (`100%`, `125%`, `150%`, `175%`, `200%`, ...) and multi-display origins!
+fn physical_box_to_electron_dip(
+    x_opt: Option<i32>,
+    y_opt: Option<i32>,
+    w_phys: i32,
+    h_phys: i32,
+) -> (Option<i32>, Option<i32>, i32, i32) {
+    let primary = primary_display_info();
+    let mon = match (x_opt, y_opt) {
+        (Some(px), Some(py)) => display_for_point(px + w_phys / 2, py + h_phys / 2),
+        _ => primary.clone(),
+    };
+    let s_mon = (mon.dpi_scale_percent.max(100) as f64) / 100.0;
+    let s_pri = (primary.dpi_scale_percent.max(100) as f64) / 100.0;
+
+    let dip_x = x_opt.map(|px| {
+        if mon.is_primary {
+            ((px as f64) / s_mon).round() as i32
+        } else {
+            let mon_dip_x = ((mon.x as f64) / s_pri).round();
+            (mon_dip_x + ((px - mon.x) as f64) / s_mon).round() as i32
+        }
+    });
+    let dip_y = y_opt.map(|py| {
+        if mon.is_primary {
+            ((py as f64) / s_mon).round() as i32
+        } else {
+            let mon_dip_y = ((mon.y as f64) / s_pri).round();
+            (mon_dip_y + ((py - mon.y) as f64) / s_mon).round() as i32
+        }
+    });
+    let dip_w = ((w_phys as f64) / s_mon).round().clamp(160.0, 4000.0) as i32;
+    let dip_h = ((h_phys as f64) / s_mon).round().clamp(64.0, 3000.0) as i32;
+    (dip_x, dip_y, dip_w, dip_h)
+}
+
+/// Inverse conversion: Electron logical DIPs `(dip_x, dip_y, dip_w, dip_h)` -> Meld physical desktop pixels!
+fn electron_dip_to_physical_box(
+    dip_x: Option<i32>,
+    dip_y: Option<i32>,
+    dip_w: i32,
+    dip_h: i32,
+) -> (Option<i32>, Option<i32>, i32, i32) {
+    let primary = primary_display_info();
+    let s_pri = (primary.dpi_scale_percent.max(100) as f64) / 100.0;
+    let approx_px = dip_x.map(|dx| ((dx as f64) * s_pri).round() as i32);
+    let approx_py = dip_y.map(|dy| ((dy as f64) * s_pri).round() as i32);
+    let mon = match (approx_px, approx_py) {
+        (Some(px), Some(py)) => display_for_point(px, py),
+        _ => primary.clone(),
+    };
+    let s_mon = (mon.dpi_scale_percent.max(100) as f64) / 100.0;
+    let phys_x = dip_x.map(|dx| {
+        if mon.is_primary {
+            ((dx as f64) * s_mon).round() as i32
+        } else {
+            let mon_dip_x = ((mon.x as f64) / s_pri).round();
+            mon.x + (((dx as f64) - mon_dip_x) * s_mon).round() as i32
+        }
+    });
+    let phys_y = dip_y.map(|dy| {
+        if mon.is_primary {
+            ((dy as f64) * s_mon).round() as i32
+        } else {
+            let mon_dip_y = ((mon.y as f64) / s_pri).round();
+            mon.y + (((dy as f64) - mon_dip_y) * s_mon).round() as i32
+        }
+    });
+    let phys_w = ((dip_w as f64) * s_mon).round().clamp(200.0, 5000.0) as i32;
+    let phys_h = ((dip_h as f64) * s_mon).round().clamp(80.0, 4000.0) as i32;
+    (phys_x, phys_y, phys_w, phys_h)
 }
 
 fn normalize_weyv_builtin_font(raw: &str) -> Option<&'static str> {
@@ -711,12 +795,12 @@ fn evaluate_or_patch_single_settings_file(
         set_json_str(&mut map, &mut changed, "lyricsFont", f);
     }
 
-    // 5. Apply per-theme Weyv box position, size, and horizontal alignment when enabled for this theme!
+    // 5. Apply per-theme Weyv box position, size (in Electron DIPs!), and horizontal alignment when enabled for this theme!
     if let Some((x_opt, y_opt, w, h, ref align)) = desired_layout.custom_box {
         set_json_opt_i32(&mut map, &mut changed, "lyricsX", x_opt);
         set_json_opt_i32(&mut map, &mut changed, "lyricsY", y_opt);
-        set_json_i32(&mut map, &mut changed, "lyricsWidth", w.clamp(200, 4000));
-        set_json_i32(&mut map, &mut changed, "lyricsHeight", h.clamp(80, 3000));
+        set_json_i32(&mut map, &mut changed, "lyricsWidth", w.clamp(160, 4000));
+        set_json_i32(&mut map, &mut changed, "lyricsHeight", h.clamp(64, 3000));
         set_json_str(&mut map, &mut changed, "lyricsAlign", align);
     }
 
@@ -990,14 +1074,24 @@ pub fn capture_current_weyv_layout(custom_weyv_exe: Option<&str>) -> WeyvCapture
         for p in candidates {
             if let Ok(bytes) = fs::read(&p) {
                 if let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&bytes) {
-                    x_out = map.get("lyricsX").and_then(|v| v.as_i64()).map(|n| n as i32);
-                    y_out = map.get("lyricsY").and_then(|v| v.as_i64()).map(|n| n as i32);
-                    if let Some(w) = map.get("lyricsWidth").and_then(|v| v.as_i64()) {
-                        width_out = (w as i32).clamp(200, 4000);
-                    }
-                    if let Some(h) = map.get("lyricsHeight").and_then(|v| v.as_i64()) {
-                        height_out = (h as i32).clamp(80, 3000);
-                    }
+                    let raw_dip_x = map.get("lyricsX").and_then(|v| v.as_i64()).map(|n| n as i32);
+                    let raw_dip_y = map.get("lyricsY").and_then(|v| v.as_i64()).map(|n| n as i32);
+                    let raw_dip_w = map
+                        .get("lyricsWidth")
+                        .and_then(|v| v.as_i64())
+                        .map(|n| (n as i32).clamp(160, 4000))
+                        .unwrap_or(560);
+                    let raw_dip_h = map
+                        .get("lyricsHeight")
+                        .and_then(|v| v.as_i64())
+                        .map(|n| (n as i32).clamp(64, 3000))
+                        .unwrap_or(220);
+                    let (px_opt, py_opt, pw, ph) =
+                        electron_dip_to_physical_box(raw_dip_x, raw_dip_y, raw_dip_w, raw_dip_h);
+                    x_out = px_opt;
+                    y_out = py_opt;
+                    width_out = pw;
+                    height_out = ph;
                     if let Some(f) = map
                         .get("lyricsFont")
                         .and_then(|v| v.as_str())
@@ -1018,13 +1112,14 @@ pub fn capture_current_weyv_layout(custom_weyv_exe: Option<&str>) -> WeyvCapture
     if let Some((lx, ly, lw, lh)) = live_rect {
         x_out = Some(lx);
         y_out = Some(ly);
-        width_out = lw.clamp(200, 4000);
-        height_out = lh.clamp(80, 3000);
+        width_out = lw.clamp(200, 5000);
+        height_out = lh.clamp(80, 4000);
         from_live = true;
     } else if x_out.is_none() || y_out.is_none() {
-        let (sw, sh) = screen_dimensions();
-        x_out = Some(((sw - width_out) / 2).max(0));
-        y_out = Some((sh - height_out - 110).max(0));
+        let primary = primary_display_info();
+        let bottom_margin = (((110.0 * primary.dpi_scale_percent as f64) / 100.0).round()) as i32;
+        x_out = Some(primary.x + ((primary.width - width_out) / 2).max(0));
+        y_out = Some(primary.y + (primary.height - height_out - bottom_margin).max(0));
     }
 
     WeyvCapturedLayout {
@@ -1044,6 +1139,9 @@ fn launch_weyv_lyrics_only(
     desired_layout: &DesiredWeyvLayout,
 ) {
     let _ = patch_weyv_lyrics_only_settings(weyv_exe, desired_color, desired_layout);
+    if let Ok(mut last) = last_applied_phys_box_store().lock() {
+        *last = desired_layout.phys_box;
+    }
 
     let mut cmd = Command::new(weyv_exe);
     if let Some(dir) = weyv_exe.parent() {
@@ -1155,8 +1253,10 @@ pub fn handle_maybe_spotify_window(
 }
 
 struct MaximizedCoverCtx {
-    sw: i32,
-    sh: i32,
+    wx: i32,
+    wy: i32,
+    ww: i32,
+    wh: i32,
     covered_by_normal_app: bool,
 }
 
@@ -1191,10 +1291,10 @@ unsafe extern "system" fn enum_covering_app_cb(hwnd: HWND, lparam: LPARAM) -> BO
     }
     let mut rc: RECT = std::mem::zeroed();
     if GetWindowRect(hwnd, &mut rc) != 0
-        && rc.left <= 8
-        && rc.top <= 8
-        && rc.right >= ctx.sw - 8
-        && rc.bottom >= ctx.sh - 64
+        && rc.left <= ctx.wx + 10
+        && rc.top <= ctx.wy + 10
+        && rc.right >= ctx.wx + ctx.ww - 10
+        && rc.bottom >= ctx.wy + ctx.wh - 16
     {
         ctx.covered_by_normal_app = true;
         return 0;
@@ -1207,10 +1307,12 @@ pub fn is_user_back_on_desktop() -> bool {
     unsafe {
         let fg = GetForegroundWindow();
         if fg.is_null() {
-            let (sw, sh) = screen_dimensions();
+            let p = primary_display_info();
             let mut ctx = MaximizedCoverCtx {
-                sw,
-                sh,
+                wx: p.work_x,
+                wy: p.work_y,
+                ww: p.work_width,
+                wh: p.work_height,
                 covered_by_normal_app: false,
             };
             let _ = EnumWindows(Some(enum_covering_app_cb), &mut ctx as *mut _ as LPARAM);
@@ -1245,10 +1347,12 @@ pub fn is_user_back_on_desktop() -> bool {
                 || cls == "Shell_SecondaryTrayWnd"
                 || cls.to_ascii_lowercase().starts_with("meld")
             {
-                let (sw, sh) = screen_dimensions();
+                let p = primary_display_info();
                 let mut ctx = MaximizedCoverCtx {
-                    sw,
-                    sh,
+                    wx: p.work_x,
+                    wy: p.work_y,
+                    ww: p.work_width,
+                    wh: p.work_height,
                     covered_by_normal_app: false,
                 };
                 let _ = EnumWindows(Some(enum_covering_app_cb), &mut ctx as *mut _ as LPARAM);
@@ -1389,19 +1493,30 @@ fn compute_current_desired_layout(cfg: &PersistedConfig) -> DesiredWeyvLayout {
     };
 
     let font = normalize_weyv_builtin_font(&theme.weyv_font).map(|s| s.to_string());
-    let custom_box = if theme.weyv_custom_box {
-        Some((
-            theme.weyv_x,
-            theme.weyv_y,
-            theme.weyv_width.clamp(200, 4000),
-            theme.weyv_height.clamp(80, 3000),
-            normalize_weyv_align(&theme.weyv_align).to_string(),
-        ))
+    let (custom_box, phys_box) = if theme.weyv_custom_box {
+        let pw = theme.weyv_width.clamp(200, 5000);
+        let ph = theme.weyv_height.clamp(80, 4000);
+        let (dip_x, dip_y, dip_w, dip_h) =
+            physical_box_to_electron_dip(theme.weyv_x, theme.weyv_y, pw, ph);
+        (
+            Some((
+                dip_x,
+                dip_y,
+                dip_w,
+                dip_h,
+                normalize_weyv_align(&theme.weyv_align).to_string(),
+            )),
+            Some((theme.weyv_x, theme.weyv_y, pw, ph)),
+        )
     } else {
-        None
+        (None, None)
     };
 
-    DesiredWeyvLayout { font, custom_box }
+    DesiredWeyvLayout {
+        font,
+        custom_box,
+        phys_box,
+    }
 }
 
 /// Called by `execute_theme_switch` whenever a Meld theme is applied: clears any direct-WE override,
@@ -1555,16 +1670,27 @@ pub fn reconcile_weyv_async(shared_cfg: &Arc<Mutex<PersistedConfig>>, daemon_hwn
         };
 
         if !snap.weyv_pids.is_empty() {
-            // Also check if live Weyv window drifted from the theme's custom_box (e.g. unflushed grip resize)
-            let live_box_mismatch = if let Some((tx, ty, tw, th, _)) = desired_layout.custom_box {
-                let pid_set: HashSet<u32> = snap.weyv_pids.iter().copied().collect();
-                if let Some((lx, ly, lw, lh)) = find_live_weyv_lyrics_rect(&pid_set) {
-                    let size_diff = (lw - tw).abs() > 2 || (lh - th).abs() > 2;
-                    let pos_diff = match (tx, ty) {
-                        (Some(x), Some(y)) => (lx - x).abs() > 2 || (ly - y).abs() > 2,
-                        _ => false,
-                    };
-                    size_diff || pos_diff
+            // Compare live Win32 `GetWindowRect` (physical pixels) against `desired_layout.phys_box` (physical pixels),
+            // guarded by `last_applied_phys_box_store` so OS/WorkerW edge clamping never triggers a restart loop!
+            let already_launched_for_box = last_applied_phys_box_store()
+                .lock()
+                .ok()
+                .map(|g| *g == desired_layout.phys_box)
+                .unwrap_or(false);
+
+            let live_box_mismatch = if !already_launched_for_box {
+                if let Some((tx, ty, tw, th)) = desired_layout.phys_box {
+                    let pid_set: HashSet<u32> = snap.weyv_pids.iter().copied().collect();
+                    if let Some((lx, ly, lw, lh)) = find_live_weyv_lyrics_rect(&pid_set) {
+                        let size_diff = (lw - tw).abs() > 6 || (lh - th).abs() > 6;
+                        let pos_diff = match (tx, ty) {
+                            (Some(x), Some(y)) => (lx - x).abs() > 6 || (ly - y).abs() > 6,
+                            _ => false,
+                        };
+                        size_diff || pos_diff
+                    } else {
+                        false
+                    }
                 } else {
                     false
                 }

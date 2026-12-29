@@ -30,6 +30,8 @@ import {
   Settings,
   Camera,
   LayoutGrid,
+  Monitor,
+  ArrowUpCircle,
 } from 'lucide-react';
 import {
   ThemePreset,
@@ -43,6 +45,7 @@ import {
   WeyvBuiltinFontId,
   WeyvAlign,
   SpotifyNumpadAction,
+  UpdateStatus,
 } from '../types';
 import {
   WALLPAPER_LIBRARY,
@@ -61,12 +64,17 @@ import {
   disableNativeWeColorOverride,
   captureNativeWeyvLayout,
   triggerNativeSpotifyAction,
+  fetchNativeUpdateStatus,
+  checkNativeUpdatesNow,
+  openNativeReleasePage,
+  dismissNativeUpdatePrompt,
 } from '../nativeBridge';
 import { LiveWallpaperCanvas } from './LiveWallpaperCanvas';
-import { MondWidgetsLayer } from './MondWidgetsLayer';
+import { MondWidgetsLayer, resolveSkinBoundingBox } from './MondWidgetsLayer';
 import { SettingsModal } from './SettingsModal';
 import { RainmeterManagerModal } from './RainmeterManagerModal';
 import { SaveDesktopPresetModal } from './SaveDesktopPresetModal';
+import { UpdatePromptModal } from './UpdatePromptModal';
 
 interface MeldStudioWindowProps {
   open: boolean;
@@ -152,14 +160,122 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
   const [capturingWeyv, setCapturingWeyv] = useState(false);
   const [liveTrackOverride, setLiveTrackOverride] = useState<string>('');
   const [spotifyStatusMsg, setSpotifyStatusMsg] = useState<string>('');
+  const [showWeyvOverlay, setShowWeyvOverlay] = useState<boolean>(true);
+  const [draggingWeyvOnMain, setDraggingWeyvOnMain] = useState<boolean>(false);
+  const [mainPreviewScale, setMainPreviewScale] = useState<number>(0.34);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState<boolean>(false);
+  const [checkingUpdates, setCheckingUpdates] = useState<boolean>(false);
+  const mainPreviewStageRef = useRef<HTMLDivElement | null>(null);
   const weyvStageRef = useRef<HTMLDivElement | null>(null);
 
   const editingTheme = themes.find((t) => t.id === selectedThemeId) ?? themes[0];
   const activeTheme = themes.find((t) => t.id === activeThemeId) ?? themes[0];
   const uiAccent = editingTheme.accentHex;
 
-  const screenW = nativeSys?.screenWidth || 1920;
-  const screenH = nativeSys?.screenHeight || 1080;
+  // Automatically sync GitHub update status when Studio opens, when background check completes, or when internet connects!
+  useEffect(() => {
+    if (!isNativeApp) return;
+    let cancelled = false;
+
+    const applyFetchedStatus = (st: UpdateStatus | null, forceModal = false) => {
+      if (cancelled || !st) return;
+      setUpdateStatus(st);
+      const skipped = (settings.skippedUpdateVersion || '').trim().toLowerCase();
+      const isSkipped =
+        !forceModal && skipped.length > 0 && st.latestVersion.trim().toLowerCase() === skipped;
+      if (
+        st.updateAvailable &&
+        (forceModal || (!st.promptDismissedSession && !isSkipped && settings.enableAutoUpdateCheck !== false))
+      ) {
+        setUpdateModalOpen(true);
+      }
+    };
+
+    fetchNativeUpdateStatus().then((st) => applyFetchedStatus(st, false));
+    const initialTimer = window.setTimeout(() => {
+      fetchNativeUpdateStatus().then((st) => {
+        if (st && st.checked) {
+          applyFetchedStatus(st, false);
+        } else if (settings.enableAutoUpdateCheck !== false) {
+          checkNativeUpdatesNow().then((fresh) => applyFetchedStatus(fresh, false));
+        }
+      });
+    }, 3400);
+
+    const onOnline = () => {
+      if (settings.enableAutoUpdateCheck !== false) {
+        checkNativeUpdatesNow().then((fresh) => applyFetchedStatus(fresh, false));
+      }
+    };
+    const onFocus = () => {
+      fetchNativeUpdateStatus().then((st) => applyFetchedStatus(st, false));
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [isNativeApp, settings.enableAutoUpdateCheck, settings.skippedUpdateVersion]);
+
+  const handleManualCheckUpdates = async () => {
+    setCheckingUpdates(true);
+    if (isNativeApp) {
+      const fresh = await checkNativeUpdatesNow();
+      setCheckingUpdates(false);
+      if (fresh) {
+        setUpdateStatus(fresh);
+        if (fresh.updateAvailable) {
+          setUpdateModalOpen(true);
+        }
+      }
+    } else {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const displays =
+    nativeSys?.displays && nativeSys.displays.length > 0 ? nativeSys.displays : null;
+  const activeDisplay =
+    (displays &&
+      editingTheme.previewMonitorIndex !== undefined &&
+      displays.find((d) => d.index === editingTheme.previewMonitorIndex)) ||
+    (displays && displays.find((d) => d.isPrimary)) ||
+    (displays ? displays[0] : null);
+
+  const stageX = activeDisplay?.x ?? 0;
+  const stageY = activeDisplay?.y ?? 0;
+  const screenW = activeDisplay?.width || nativeSys?.screenWidth || 1920;
+  const screenH = activeDisplay?.height || nativeSys?.screenHeight || 1080;
+  const stageAspect = screenW / Math.max(1, screenH);
+  const stageDpiPct = activeDisplay?.dpiScalePercent || nativeSys?.dpiScalePercent || 100;
+  const dpiFactor = Math.max(0.75, Math.min(4, stageDpiPct / 100));
+  const stageOrientation =
+    activeDisplay?.orientation ||
+    nativeSys?.displayOrientation ||
+    (screenH > screenW ? 'Portrait' : 'Landscape');
+  const stageRefreshHz = activeDisplay?.refreshHz || nativeSys?.displayRefreshHz || 0;
+  const workBottomInset = activeDisplay
+    ? Math.max(0, activeDisplay.y + activeDisplay.height - (activeDisplay.workY + activeDisplay.workHeight))
+    : Math.round(48 * dpiFactor);
+
+  useEffect(() => {
+    const el = mainPreviewStageRef.current;
+    if (!el || !open) return;
+    const measure = () => {
+      if (el.clientWidth > 24 && el.clientHeight > 24 && screenW > 0 && screenH > 0) {
+        setMainPreviewScale(Math.min(el.clientWidth / screenW, el.clientHeight / screenH));
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open, screenW, screenH]);
 
   useEffect(() => {
     if (!recordingKey) return;
@@ -247,16 +363,21 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
   const selectedWeyvFontId: WeyvBuiltinFontId = (editingTheme.weyvFont || 'keep') as WeyvBuiltinFontId;
   const selectedWeyvFontMeta =
     WEYV_BUILTIN_FONTS.find((f) => f.id === selectedWeyvFontId) || WEYV_BUILTIN_FONTS[0];
-  const weyvBoxW = Math.max(200, Math.min(4000, editingTheme.weyvWidth ?? 560));
-  const weyvBoxH = Math.max(80, Math.min(3000, editingTheme.weyvHeight ?? 220));
+  const defaultWeyvW = Math.round(560 * dpiFactor);
+  const defaultWeyvH = Math.round(220 * dpiFactor);
+  const weyvBoxW = Math.max(200, Math.min(4000, editingTheme.weyvWidth ?? defaultWeyvW));
+  const weyvBoxH = Math.max(80, Math.min(3000, editingTheme.weyvHeight ?? defaultWeyvH));
+  const defaultBottomClearance = Math.max(Math.round(80 * dpiFactor), workBottomInset + Math.round(36 * dpiFactor));
   const weyvBoxX =
     editingTheme.weyvX !== undefined && editingTheme.weyvX !== null
       ? editingTheme.weyvX
-      : Math.max(0, Math.round((screenW - weyvBoxW) / 2));
+      : stageX + Math.max(0, Math.round((screenW - weyvBoxW) / 2));
   const weyvBoxY =
     editingTheme.weyvY !== undefined && editingTheme.weyvY !== null
       ? editingTheme.weyvY
-      : Math.max(0, Math.round(screenH - weyvBoxH - 110));
+      : stageY + Math.max(0, Math.round(screenH - weyvBoxH - defaultBottomClearance));
+  const localWeyvX = weyvBoxX - stageX;
+  const localWeyvY = weyvBoxY - stageY;
   const weyvAlign: WeyvAlign = (editingTheme.weyvAlign || 'center') as WeyvAlign;
 
   const applyWeyvAnchorPreset = (
@@ -270,37 +391,38 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
   ) => {
     const padX = Math.round(screenW * 0.045);
     const padY = Math.round(screenH * 0.075);
-    let nx = Math.round((screenW - weyvBoxW) / 2);
-    let ny = Math.round(screenH - weyvBoxH - 110);
+    const botPad = Math.max(padY, defaultBottomClearance);
+    let localNx = Math.round((screenW - weyvBoxW) / 2);
+    let localNy = Math.max(0, Math.round(screenH - weyvBoxH - botPad));
     let align: WeyvAlign = 'center';
     if (anchor === 'top-left') {
-      nx = padX;
-      ny = padY;
+      localNx = padX;
+      localNy = padY;
       align = 'left';
     } else if (anchor === 'top-right') {
-      nx = Math.max(0, screenW - weyvBoxW - padX);
-      ny = padY;
+      localNx = Math.max(0, screenW - weyvBoxW - padX);
+      localNy = padY;
       align = 'right';
     } else if (anchor === 'bottom-left') {
-      nx = padX;
-      ny = Math.max(0, screenH - weyvBoxH - padY);
+      localNx = padX;
+      localNy = Math.max(0, screenH - weyvBoxH - botPad);
       align = 'left';
     } else if (anchor === 'bottom-right') {
-      nx = Math.max(0, screenW - weyvBoxW - padX);
-      ny = Math.max(0, screenH - weyvBoxH - padY);
+      localNx = Math.max(0, screenW - weyvBoxW - padX);
+      localNy = Math.max(0, screenH - weyvBoxH - botPad);
       align = 'right';
     } else if (anchor === 'center') {
-      nx = Math.round((screenW - weyvBoxW) / 2);
-      ny = Math.round((screenH - weyvBoxH) / 2);
+      localNx = Math.round((screenW - weyvBoxW) / 2);
+      localNy = Math.round((screenH - weyvBoxH) / 2);
       align = 'center';
     }
     onUpdateTheme(editingTheme.id, (prev) => ({
       ...prev,
       weyvCustomBox: true,
-      weyvX: nx,
-      weyvY: ny,
-      weyvWidth: prev.weyvWidth ?? 560,
-      weyvHeight: prev.weyvHeight ?? 220,
+      weyvX: stageX + localNx,
+      weyvY: stageY + localNy,
+      weyvWidth: prev.weyvWidth ?? defaultWeyvW,
+      weyvHeight: prev.weyvHeight ?? defaultWeyvH,
       weyvAlign: align,
     }));
   };
@@ -315,8 +437,8 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
         weyvCustomBox: true,
         weyvX: cap.x ?? weyvBoxX,
         weyvY: cap.y ?? weyvBoxY,
-        weyvWidth: cap.width || 560,
-        weyvHeight: cap.height || 220,
+        weyvWidth: cap.width || defaultWeyvW,
+        weyvHeight: cap.height || defaultWeyvH,
         weyvFont: cap.font || prev.weyvFont || 'modern',
         weyvAlign: cap.align || 'center',
       }));
@@ -332,37 +454,86 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
     }
   };
 
-  const handleWeyvStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    const stage = weyvStageRef.current;
-    if (!stage) return;
+  const startWeyvDragWithinContainer = (
+    e: React.PointerEvent<HTMLElement>,
+    containerEl: HTMLDivElement | null,
+    preserveOffset: boolean
+  ) => {
+    if (!containerEl) return;
     e.preventDefault();
-    const rect = stage.getBoundingClientRect();
+    e.stopPropagation();
+    const rect = containerEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const startCursorLocalX = ((e.clientX - rect.left) / rect.width) * screenW;
+    const startCursorLocalY = ((e.clientY - rect.top) / rect.height) * screenH;
+    const grabDx = preserveOffset ? startCursorLocalX - localWeyvX : weyvBoxW * 0.5;
+    const grabDy = preserveOffset ? startCursorLocalY - localWeyvY : weyvBoxH * 0.5;
+
+    setDraggingWeyvOnMain(true);
+
     const updateFromClient = (clientX: number, clientY: number) => {
-      const relX = (clientX - rect.left) / Math.max(1, rect.width);
-      const relY = (clientY - rect.top) / Math.max(1, rect.height);
-      const targetX = Math.round(
-        Math.max(0, Math.min(screenW - weyvBoxW, relX * screenW - weyvBoxW * 0.5))
-      );
-      const targetY = Math.round(
-        Math.max(0, Math.min(screenH - weyvBoxH, relY * screenH - weyvBoxH * 0.5))
-      );
+      const liveRect = containerEl.getBoundingClientRect();
+      if (liveRect.width <= 0 || liveRect.height <= 0) return;
+      const curLocalX = ((clientX - liveRect.left) / liveRect.width) * screenW;
+      const curLocalY = ((clientY - liveRect.top) / liveRect.height) * screenH;
+      let targetLocalX = Math.round(curLocalX - grabDx);
+      let targetLocalY = Math.round(curLocalY - grabDy);
+
+      // Snap cleanly to horizontal/vertical center & screen edges
+      if (Math.abs(targetLocalX + weyvBoxW / 2 - screenW / 2) <= 10) {
+        targetLocalX = Math.round(screenW / 2 - weyvBoxW / 2);
+      }
+      if (Math.abs(targetLocalY + weyvBoxH / 2 - screenH / 2) <= 10) {
+        targetLocalY = Math.round(screenH / 2 - weyvBoxH / 2);
+      }
+      if (Math.abs(targetLocalX) <= 6) targetLocalX = 0;
+      if (Math.abs(targetLocalY) <= 6) targetLocalY = 0;
+      if (Math.abs(targetLocalX + weyvBoxW - screenW) <= 6) {
+        targetLocalX = Math.max(0, screenW - weyvBoxW);
+      }
+      if (Math.abs(targetLocalY + weyvBoxH - screenH) <= 6) {
+        targetLocalY = Math.max(0, screenH - weyvBoxH);
+      }
+
+      targetLocalX = Math.max(0, Math.min(Math.max(0, screenW - weyvBoxW), targetLocalX));
+      targetLocalY = Math.max(0, Math.min(Math.max(0, screenH - weyvBoxH), targetLocalY));
+
       onUpdateTheme(editingTheme.id, (prev) => ({
         ...prev,
         weyvCustomBox: true,
-        weyvX: targetX,
-        weyvY: targetY,
+        weyvX: stageX + targetLocalX,
+        weyvY: stageY + targetLocalY,
         weyvWidth: prev.weyvWidth ?? weyvBoxW,
         weyvHeight: prev.weyvHeight ?? weyvBoxH,
       }));
     };
-    updateFromClient(e.clientX, e.clientY);
+
+    if (!preserveOffset) {
+      updateFromClient(e.clientX, e.clientY);
+    }
     const onMove = (ev: PointerEvent) => updateFromClient(ev.clientX, ev.clientY);
     const onUp = () => {
+      setDraggingWeyvOnMain(false);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+  };
+
+  const handleWeyvStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const stage = weyvStageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const clickLocalX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * screenW;
+    const clickLocalY = ((e.clientY - rect.top) / Math.max(1, rect.height)) * screenH;
+    const clickedInsideBox =
+      clickLocalX >= localWeyvX &&
+      clickLocalX <= localWeyvX + weyvBoxW &&
+      clickLocalY >= localWeyvY &&
+      clickLocalY <= localWeyvY + weyvBoxH;
+    startWeyvDragWithinContainer(e, stage, clickedInsideBox);
   };
 
   const handleSpotifyQuickAction = async (action: SpotifyNumpadAction) => {
@@ -383,30 +554,51 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
     (nativeSys?.spotifyRunning ? 'Spotify Open · Ready for Playback' : '');
 
   const applyQuickMondLayout = (preset: 'centered' | 'editorial' | 'minimal') => {
+    const placeCentered = (
+      id: string,
+      w: ThemePreset['widgets'][string],
+      enabled: boolean,
+      cxPct: number,
+      cyPct: number
+    ) => {
+      const { w: rawW, h: rawH } = resolveSkinBoundingBox(id, w);
+      const effScale = w.scale || 1;
+      const bw = Math.round(rawW * effScale);
+      const bh = Math.round(rawH * effScale);
+      const localLeft = Math.max(0, Math.round((cxPct / 100) * screenW - bw / 2));
+      const localTop = Math.max(0, Math.round((cyPct / 100) * screenH - bh / 2));
+      return {
+        ...w,
+        enabled,
+        x: Number(((localLeft / screenW) * 100).toFixed(3)),
+        y: Number(((localTop / screenH) * 100).toFixed(3)),
+        pixelX: stageX + localLeft,
+        pixelY: stageY + localTop,
+        skinW: w.skinW && w.skinW >= 24 ? w.skinW : rawW,
+        skinH: w.skinH && w.skinH >= 16 ? w.skinH : rawH,
+      };
+    };
+
     onUpdateTheme(editingTheme.id, (prev) => {
       const next = { ...prev.widgets };
       if (preset === 'centered') {
-        if (next.clock) next.clock = { ...next.clock, enabled: true, x: 50, y: 30, pixelX: undefined, pixelY: undefined };
-        if (next.player) next.player = { ...next.player, enabled: true, x: 16, y: 13, pixelX: undefined, pixelY: undefined };
-        if (next.weather) next.weather = { ...next.weather, enabled: true, x: 16, y: 80, pixelX: undefined, pixelY: undefined };
-        if (next.recycle) next.recycle = { ...next.recycle, enabled: true, x: 84, y: 79, pixelX: undefined, pixelY: undefined };
-        if (next.system) next.system = { ...next.system, enabled: false, x: 84, y: 14, pixelX: undefined, pixelY: undefined };
+        if (next.clock) next.clock = placeCentered('clock', next.clock, true, 50, 22);
+        if (next.player) next.player = placeCentered('player', next.player, true, 16, 13);
+        if (next.weather) next.weather = placeCentered('weather', next.weather, true, 16, 80);
+        if (next.recycle) next.recycle = placeCentered('recycle', next.recycle, true, 84, 79);
+        if (next.system) next.system = placeCentered('system', next.system, false, 84, 14);
       } else if (preset === 'editorial') {
-        if (next.clock) next.clock = { ...next.clock, enabled: true, x: 28, y: 34, pixelX: undefined, pixelY: undefined };
-        if (next.weather) next.weather = { ...next.weather, enabled: true, x: 28, y: 52, pixelX: undefined, pixelY: undefined };
-        if (next.player) next.player = { ...next.player, enabled: true, x: 79, y: 80, pixelX: undefined, pixelY: undefined };
+        if (next.clock) next.clock = placeCentered('clock', next.clock, true, 28, 30);
+        if (next.weather) next.weather = placeCentered('weather', next.weather, true, 28, 52);
+        if (next.player) next.player = placeCentered('player', next.player, true, 79, 80);
         if (next.recycle) next.recycle = { ...next.recycle, enabled: false };
-        if (next.system) next.system = { ...next.system, enabled: true, x: 83, y: 14, pixelX: undefined, pixelY: undefined };
+        if (next.system) next.system = placeCentered('system', next.system, true, 83, 14);
       } else {
         Object.keys(next).forEach((k) => {
-          next[k] = {
-            ...next[k],
-            enabled: k === 'clock',
-            x: k === 'clock' ? 50 : next[k].x,
-            y: k === 'clock' ? 42 : next[k].y,
-            pixelX: undefined,
-            pixelY: undefined,
-          };
+          next[k] =
+            k === 'clock'
+              ? placeCentered('clock', next[k], true, 50, 36)
+              : { ...next[k], enabled: false };
         });
       }
       return { ...prev, widgets: next };
@@ -557,10 +749,29 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
             >
               <Sparkles className="w-4 h-4 stroke-[2.4]" />
             </div>
-            <div className="flex items-baseline gap-2.5">
+            <div className="flex items-baseline gap-2">
               <span className="text-[15px] font-bold tracking-[-0.025em] text-white">
                 Meld
               </span>
+              <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.09] text-white/65">
+                v1.6.2
+              </span>
+              {updateStatus?.updateAvailable && (
+                <button
+                  type="button"
+                  onClick={() => setUpdateModalOpen(true)}
+                  className="text-[9.5px] font-mono font-semibold px-2 py-0.5 rounded-full border flex items-center gap-1 cursor-pointer transition-transform hover:scale-105"
+                  style={{
+                    backgroundColor: `${uiAccent}26`,
+                    borderColor: `${uiAccent}75`,
+                    color: uiAccent,
+                  }}
+                  title={`Meld ${updateStatus.latestVersion} is available on GitHub — click to update`}
+                >
+                  <ArrowUpCircle className="w-2.5 h-2.5" />
+                  <span>Update {updateStatus.latestVersion}</span>
+                </button>
+              )}
               <span className="text-[11px] text-white/45 hidden sm:inline">
                 Mica · Windhawk · Fenn Compatible
               </span>
@@ -1005,7 +1216,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
               </div>
             </div>
 
-            {/* LIVE THEME PREVIEW CANVAS — TRUE UNCROPPED PHYSICAL MONITOR ASPECT RATIO (1920×1080 even @ 110% DPI!) */}
+            {/* LIVE THEME PREVIEW CANVAS — TRUE UNCROPPED PHYSICAL MONITOR ASPECT RATIO (Scales Proportionally in Windowed & Fullscreen!) */}
             <div className="rounded-[22px] p-3 bg-white/[0.03] border border-white/[0.085]">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1013,13 +1224,65 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                   <span className="text-[11.5px] font-medium text-white/85">
                     Live Theme Preview ({screenW}×{screenH})
                   </span>
-                  {nativeSys?.dpiScalePercent && (
-                    <span className="text-[9.5px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-white/65">
-                      {nativeSys.dpiScalePercent}% Scale · Physical 1:1
+                  <span className="text-[9.5px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] text-white/70 flex items-center gap-1">
+                    <Monitor className="w-2.5 h-2.5 opacity-80" style={{ color: uiAccent }} />
+                    <span>
+                      {stageDpiPct}% Scale · {stageOrientation}
+                      {stageRefreshHz > 0 ? ` · ${stageRefreshHz}Hz` : ''}
                     </span>
+                  </span>
+
+                  {displays && displays.length > 1 && (
+                    <div className="flex items-center gap-1 ml-0.5">
+                      {displays.map((d) => {
+                        const activeMon = activeDisplay?.index === d.index;
+                        return (
+                          <button
+                            key={d.index}
+                            type="button"
+                            onClick={() =>
+                              onUpdateTheme(editingTheme.id, (prev) => ({
+                                ...prev,
+                                previewMonitorIndex: d.index,
+                              }))
+                            }
+                            className="px-2 py-0.5 rounded-full border text-[9.5px] font-mono cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: activeMon ? `${uiAccent}26` : 'rgba(255,255,255,0.04)',
+                              borderColor: activeMon ? uiAccent : 'rgba(255,255,255,0.1)',
+                              color: activeMon ? '#fff' : 'rgba(255,255,255,0.65)',
+                            }}
+                            title={`${d.label}: ${d.width}×${d.height} @ ${d.dpiScalePercent}% (${d.orientation}) · Origin (${d.x}, ${d.y})`}
+                          >
+                            D{d.index + 1} · {d.width}×{d.height}
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
+                  {settings.enableWeyvSync !== false && (
+                    <button
+                      type="button"
+                      onClick={() => setShowWeyvOverlay((v) => !v)}
+                      className="px-2.5 py-0.5 rounded-full border text-[10px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: showWeyvOverlay
+                          ? 'rgba(255,255,255,0.08)'
+                          : 'rgba(255,255,255,0.03)',
+                        borderColor: showWeyvOverlay
+                          ? 'rgba(255,255,255,0.22)'
+                          : 'rgba(255,255,255,0.08)',
+                        color: showWeyvOverlay ? '#fff' : 'rgba(255,255,255,0.45)',
+                      }}
+                      title="Show & drag Weyv Lyrics bounding box directly on the Live Theme Preview"
+                    >
+                      <Type className="w-2.5 h-2.5" style={{ color: uiAccent }} />
+                      <span>Weyv Lyrics</span>
+                    </button>
+                  )}
+
                   {isNativeApp && selectedNativeWp && onCaptureRealWallpaperFrame && (
                     <button
                       type="button"
@@ -1063,8 +1326,14 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
               </div>
 
               <div
-                className="relative w-full max-h-[340px] mx-auto rounded-[16px] overflow-hidden border border-white/15 shadow-inner bg-black"
-                style={{ aspectRatio: `${screenW} / ${screenH}` }}
+                ref={mainPreviewStageRef}
+                className="relative mx-auto rounded-[16px] overflow-hidden border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.55)] bg-black select-none"
+                style={{
+                  aspectRatio: `${screenW} / ${screenH}`,
+                  width: `min(100%, calc(${
+                    isNativeApp ? 'clamp(250px, 44vh, 520px)' : '340px'
+                  } * ${stageAspect.toFixed(6)}))`,
+                }}
               >
                 <LiveWallpaperCanvas
                   sceneId={editingTheme.wallpaperId}
@@ -1077,7 +1346,9 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                   theme={editingTheme}
                   screenWidth={screenW}
                   screenHeight={screenH}
-                  previewScale={0.34}
+                  monitorOriginX={stageX}
+                  monitorOriginY={stageY}
+                  previewScale={mainPreviewScale}
                   interactiveEdit
                   selectedWidgetId={selectedWidget}
                   onSelectWidget={setSelectedWidget}
@@ -1090,19 +1361,95 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                           ...prev.widgets[wId],
                           x: xPct,
                           y: yPct,
-                          pixelX:
-                            prev.widgets[wId]?.pixelX !== undefined || isNativeApp
-                              ? exactPxX
-                              : undefined,
-                          pixelY:
-                            prev.widgets[wId]?.pixelY !== undefined || isNativeApp
-                              ? exactPxY
-                              : undefined,
+                          pixelX: exactPxX,
+                          pixelY: exactPxY,
                         },
                       },
                     }))
                   }
                 />
+
+                {/* LIVE DRAGGABLE WEYV LYRICS OVERLAY (Exact Physical Coordinates & DPI-Scaled Font) */}
+                {settings.enableWeyvSync !== false &&
+                  showWeyvOverlay &&
+                  localWeyvX + weyvBoxW > -24 &&
+                  localWeyvX < screenW + 24 &&
+                  localWeyvY + weyvBoxH > -24 &&
+                  localWeyvY < screenH + 24 && (
+                    <>
+                      {draggingWeyvOnMain && (
+                        <>
+                          <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/25 border-l border-dashed border-white/35 pointer-events-none" />
+                          <div className="absolute top-1/2 left-0 right-0 h-px bg-white/25 border-t border-dashed border-white/35 pointer-events-none" />
+                        </>
+                      )}
+                      <div
+                        onPointerDown={(e) =>
+                          startWeyvDragWithinContainer(e, mainPreviewStageRef.current, true)
+                        }
+                        title="Drag to position Weyv Lyrics on your desktop"
+                        style={{
+                          left: `${(localWeyvX / screenW) * 100}%`,
+                          top: `${(localWeyvY / screenH) * 100}%`,
+                          width: `${(weyvBoxW / screenW) * 100}%`,
+                          height: `${(weyvBoxH / screenH) * 100}%`,
+                          borderColor:
+                            draggingWeyvOnMain || tab === 'colors'
+                              ? `${uiAccent}aa`
+                              : 'rgba(255,255,255,0.22)',
+                          backgroundColor:
+                            draggingWeyvOnMain || tab === 'colors'
+                              ? 'rgba(10, 13, 11, 0.34)'
+                              : 'rgba(10, 13, 11, 0.14)',
+                          justifyContent:
+                            weyvAlign === 'left'
+                              ? 'flex-start'
+                              : weyvAlign === 'right'
+                                ? 'flex-end'
+                                : 'center',
+                          textAlign: weyvAlign,
+                        }}
+                        className="group absolute rounded-xl border border-dashed hover:border-solid hover:bg-black/30 px-2.5 flex items-center cursor-grab active:cursor-grabbing transition-colors z-20"
+                      >
+                        <div
+                          className={`absolute -top-2 left-1/2 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-full bg-[#101311]/95 border border-white/20 px-2 py-0.5 text-[9.5px] font-mono text-white/90 shadow-lg pointer-events-none transition-opacity ${
+                            draggingWeyvOnMain ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                          }`}
+                        >
+                          Weyv Lyrics · X:{weyvBoxX} Y:{weyvBoxY} ({weyvBoxW}×{weyvBoxH})
+                        </div>
+                        <div className="w-full overflow-hidden leading-snug drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
+                          <div
+                            className="font-bold truncate"
+                            style={{
+                              fontSize: `${Math.max(
+                                9,
+                                Math.min(26, Math.round(mainPreviewScale * dpiFactor * 28))
+                              )}px`,
+                              fontFamily: selectedWeyvFontMeta.family,
+                              fontStretch: selectedWeyvFontMeta.stretch || 'normal',
+                              ...weyvPreviewTextStyle,
+                            }}
+                          >
+                            Midnight city lights drift slow
+                          </div>
+                          <div
+                            className="font-medium truncate opacity-50 mt-0.5"
+                            style={{
+                              fontSize: `${Math.max(
+                                7,
+                                Math.min(18, Math.round(mainPreviewScale * dpiFactor * 19))
+                              )}px`,
+                              fontFamily: selectedWeyvFontMeta.family,
+                              color: '#F8FAFC',
+                            }}
+                          >
+                            Synced Weyv Lyrics
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  )}
               </div>
             </div>
 
@@ -1163,8 +1510,16 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                   {Object.keys(editingTheme.widgets).map((wId) => {
                     const w = editingTheme.widgets[wId];
-                    const pxX = w.pixelX ?? Math.round((w.x / 100) * screenW);
-                    const pxY = w.pixelY ?? Math.round((w.y / 100) * screenH);
+                    const { w: rawBoxW, h: rawBoxH } = resolveSkinBoundingBox(wId, w);
+                    const effScale = w.scale || 1;
+                    const effBoxW = Math.round(rawBoxW * effScale);
+                    const effBoxH = Math.round(rawBoxH * effScale);
+                    const pxX =
+                      w.pixelX ??
+                      stageX + Math.max(0, Math.round((w.x / 100) * screenW - effBoxW / 2));
+                    const pxY =
+                      w.pixelY ??
+                      stageY + Math.max(0, Math.round((w.y / 100) * screenH - effBoxH / 2));
                     return (
                       <div
                         key={wId}
@@ -1186,7 +1541,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                               {w.label}
                             </div>
                             <div className="text-[10px] font-mono text-white/45 truncate">
-                              {w.iniPath}
+                              {w.iniPath} · {rawBoxW}×{rawBoxH}px
                             </div>
                           </div>
 
@@ -1236,11 +1591,11 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                                           ...prev.widgets,
                                           [wId]: {
                                             ...prev.widgets[wId],
-                                            x: Number(((nextPx / screenW) * 100).toFixed(3)),
+                                            x: Number(
+                                              (((nextPx - stageX) / screenW) * 100).toFixed(3)
+                                            ),
                                             pixelX: nextPx,
-                                            pixelY:
-                                              prev.widgets[wId].pixelY ??
-                                              Math.round((prev.widgets[wId].y / 100) * screenH),
+                                            pixelY: prev.widgets[wId].pixelY ?? pxY,
                                           },
                                         },
                                       }));
@@ -1250,9 +1605,12 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                                 </div>
                                 <input
                                   type="range"
-                                  min={0}
-                                  max={screenW}
-                                  value={Math.max(0, Math.min(screenW, pxX))}
+                                  min={stageX}
+                                  max={stageX + Math.max(0, screenW - effBoxW)}
+                                  value={Math.max(
+                                    stageX,
+                                    Math.min(stageX + Math.max(0, screenW - effBoxW), pxX)
+                                  )}
                                   onChange={(e) => {
                                     const nextPx = Number(e.target.value);
                                     onUpdateTheme(editingTheme.id, (prev) => ({
@@ -1261,11 +1619,11 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                                         ...prev.widgets,
                                         [wId]: {
                                           ...prev.widgets[wId],
-                                          x: Number(((nextPx / screenW) * 100).toFixed(3)),
+                                          x: Number(
+                                            (((nextPx - stageX) / screenW) * 100).toFixed(3)
+                                          ),
                                           pixelX: nextPx,
-                                          pixelY:
-                                            prev.widgets[wId].pixelY ??
-                                            Math.round((prev.widgets[wId].y / 100) * screenH),
+                                          pixelY: prev.widgets[wId].pixelY ?? pxY,
                                         },
                                       },
                                     }));
@@ -1287,10 +1645,10 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                                           ...prev.widgets,
                                           [wId]: {
                                             ...prev.widgets[wId],
-                                            y: Number(((nextPy / screenH) * 100).toFixed(3)),
-                                            pixelX:
-                                              prev.widgets[wId].pixelX ??
-                                              Math.round((prev.widgets[wId].x / 100) * screenW),
+                                            y: Number(
+                                              (((nextPy - stageY) / screenH) * 100).toFixed(3)
+                                            ),
+                                            pixelX: prev.widgets[wId].pixelX ?? pxX,
                                             pixelY: nextPy,
                                           },
                                         },
@@ -1301,9 +1659,12 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                                 </div>
                                 <input
                                   type="range"
-                                  min={0}
-                                  max={screenH}
-                                  value={Math.max(0, Math.min(screenH, pxY))}
+                                  min={stageY}
+                                  max={stageY + Math.max(0, screenH - effBoxH)}
+                                  value={Math.max(
+                                    stageY,
+                                    Math.min(stageY + Math.max(0, screenH - effBoxH), pxY)
+                                  )}
                                   onChange={(e) => {
                                     const nextPy = Number(e.target.value);
                                     onUpdateTheme(editingTheme.id, (prev) => ({
@@ -1312,10 +1673,10 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                                         ...prev.widgets,
                                         [wId]: {
                                           ...prev.widgets[wId],
-                                          y: Number(((nextPy / screenH) * 100).toFixed(3)),
-                                          pixelX:
-                                            prev.widgets[wId].pixelX ??
-                                            Math.round((prev.widgets[wId].x / 100) * screenW),
+                                          y: Number(
+                                            (((nextPy - stageY) / screenH) * 100).toFixed(3)
+                                          ),
+                                          pixelX: prev.widgets[wId].pixelX ?? pxX,
                                           pixelY: nextPy,
                                         },
                                       },
@@ -1326,22 +1687,29 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                               </label>
                             </div>
 
-                            {/* 1-Click Exact Screen Edge Snap Pills */}
+                            {/* 1-Click Exact Screen Edge & Center Snap Pills */}
                             <div className="flex items-center gap-1 flex-wrap pt-0.5">
-                              <span className="text-[9px] text-white/40 mr-0.5">Edge:</span>
+                              <span className="text-[9px] text-white/40 mr-0.5">Snap:</span>
                               {(
                                 [
-                                  { label: 'Left 0', nx: 0, ny: pxY },
+                                  { label: 'Left', nx: stageX, ny: pxY },
                                   {
-                                    label: 'Right',
-                                    nx: Math.max(0, screenW - (w.skinW || 180)),
+                                    label: 'Center X',
+                                    nx: stageX + Math.max(0, Math.round((screenW - effBoxW) / 2)),
                                     ny: pxY,
                                   },
-                                  { label: 'Top 0', nx: pxX, ny: 0 },
+                                  {
+                                    label: 'Right',
+                                    nx: stageX + Math.max(0, screenW - effBoxW),
+                                    ny: pxY,
+                                  },
+                                  { label: 'Top', nx: pxX, ny: stageY },
                                   {
                                     label: 'Bottom',
                                     nx: pxX,
-                                    ny: Math.max(0, screenH - (w.skinH || 64)),
+                                    ny:
+                                      stageY +
+                                      Math.max(0, screenH - workBottomInset - effBoxH),
                                   },
                                 ] as const
                               ).map((snap) => (
@@ -1356,8 +1724,12 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                                         ...prev.widgets,
                                         [wId]: {
                                           ...prev.widgets[wId],
-                                          x: Number(((snap.nx / screenW) * 100).toFixed(3)),
-                                          y: Number(((snap.ny / screenH) * 100).toFixed(3)),
+                                          x: Number(
+                                            (((snap.nx - stageX) / screenW) * 100).toFixed(3)
+                                          ),
+                                          y: Number(
+                                            (((snap.ny - stageY) / screenH) * 100).toFixed(3)
+                                          ),
                                           pixelX: snap.nx,
                                           pixelY: snap.ny,
                                         },
@@ -2466,34 +2838,45 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                         {/* Box Size Presets */}
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[10px] font-mono text-white/45 flex items-center gap-1 mr-1">
-                            <Maximize2 className="w-3 h-3" /> Size:
+                            <Maximize2 className="w-3 h-3" /> Size ({stageDpiPct}% Scale):
                           </span>
                           {WEYV_SIZE_PRESETS.map((sp) => {
+                            const scaledW = Math.round(sp.width * dpiFactor);
+                            const scaledH = Math.round(sp.height * dpiFactor);
                             const activeSz =
                               editingTheme.weyvCustomBox &&
-                              weyvBoxW === sp.width &&
-                              weyvBoxH === sp.height;
+                              Math.abs(weyvBoxW - scaledW) <= 4 &&
+                              Math.abs(weyvBoxH - scaledH) <= 4;
                             return (
                               <button
                                 key={sp.label}
                                 type="button"
                                 onClick={() =>
                                   onUpdateTheme(editingTheme.id, (prev) => {
-                                    const nextX = Math.max(
+                                    const curLocalX =
+                                      (prev.weyvX ?? stageX + Math.round((screenW - scaledW) / 2)) -
+                                      stageX;
+                                    const curLocalY =
+                                      (prev.weyvY ??
+                                        stageY +
+                                          Math.round(
+                                            screenH - scaledH - defaultBottomClearance
+                                          )) - stageY;
+                                    const nextLocalX = Math.max(
                                       0,
-                                      Math.min(screenW - sp.width, prev.weyvX ?? Math.round((screenW - sp.width) / 2))
+                                      Math.min(Math.max(0, screenW - scaledW), curLocalX)
                                     );
-                                    const nextY = Math.max(
+                                    const nextLocalY = Math.max(
                                       0,
-                                      Math.min(screenH - sp.height, prev.weyvY ?? Math.round(screenH - sp.height - 110))
+                                      Math.min(Math.max(0, screenH - scaledH), curLocalY)
                                     );
                                     return {
                                       ...prev,
                                       weyvCustomBox: true,
-                                      weyvWidth: sp.width,
-                                      weyvHeight: sp.height,
-                                      weyvX: nextX,
-                                      weyvY: nextY,
+                                      weyvWidth: scaledW,
+                                      weyvHeight: scaledH,
+                                      weyvX: stageX + nextLocalX,
+                                      weyvY: stageY + nextLocalY,
                                     };
                                   })
                                 }
@@ -2504,7 +2887,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                                   color: activeSz ? '#fff' : 'rgba(255,255,255,0.75)',
                                 }}
                               >
-                                {sp.label} ({sp.width}&times;{sp.height})
+                                {sp.label} ({scaledW}&times;{scaledH})
                               </button>
                             );
                           })}
@@ -2519,17 +2902,20 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                             </div>
                             <input
                               type="range"
-                              min={240}
-                              max={Math.min(1800, screenW)}
+                              min={Math.round(220 * dpiFactor)}
+                              max={Math.min(Math.round(2400 * dpiFactor), screenW)}
                               step={10}
-                              value={weyvBoxW}
+                              value={Math.min(screenW, weyvBoxW)}
                               onChange={(e) => {
                                 const val = parseInt(e.target.value, 10);
                                 onUpdateTheme(editingTheme.id, (prev) => ({
                                   ...prev,
                                   weyvCustomBox: true,
                                   weyvWidth: val,
-                                  weyvX: Math.min(screenW - val, prev.weyvX ?? weyvBoxX),
+                                  weyvX: Math.min(
+                                    stageX + Math.max(0, screenW - val),
+                                    prev.weyvX ?? weyvBoxX
+                                  ),
                                   weyvY: prev.weyvY ?? weyvBoxY,
                                 }));
                               }}
@@ -2543,10 +2929,10 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                             </div>
                             <input
                               type="range"
-                              min={90}
-                              max={Math.min(720, screenH)}
+                              min={Math.round(80 * dpiFactor)}
+                              max={Math.min(Math.round(900 * dpiFactor), screenH)}
                               step={10}
-                              value={weyvBoxH}
+                              value={Math.min(screenH, weyvBoxH)}
                               onChange={(e) => {
                                 const val = parseInt(e.target.value, 10);
                                 onUpdateTheme(editingTheme.id, (prev) => ({
@@ -2554,7 +2940,10 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                                   weyvCustomBox: true,
                                   weyvHeight: val,
                                   weyvX: prev.weyvX ?? weyvBoxX,
-                                  weyvY: Math.min(screenH - val, prev.weyvY ?? weyvBoxY),
+                                  weyvY: Math.min(
+                                    stageY + Math.max(0, screenH - val),
+                                    prev.weyvY ?? weyvBoxY
+                                  ),
                                 }));
                               }}
                               className="w-full accent-white cursor-pointer"
@@ -2567,10 +2956,13 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                             </div>
                             <input
                               type="range"
-                              min={0}
-                              max={Math.max(0, screenW - weyvBoxW)}
+                              min={stageX}
+                              max={stageX + Math.max(0, screenW - weyvBoxW)}
                               step={8}
-                              value={weyvBoxX}
+                              value={Math.max(
+                                stageX,
+                                Math.min(stageX + Math.max(0, screenW - weyvBoxW), weyvBoxX)
+                              )}
                               onChange={(e) => {
                                 const val = parseInt(e.target.value, 10);
                                 onUpdateTheme(editingTheme.id, (prev) => ({
@@ -2590,10 +2982,13 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                             </div>
                             <input
                               type="range"
-                              min={0}
-                              max={Math.max(0, screenH - weyvBoxH)}
+                              min={stageY}
+                              max={stageY + Math.max(0, screenH - weyvBoxH)}
                               step={8}
-                              value={weyvBoxY}
+                              value={Math.max(
+                                stageY,
+                                Math.min(stageY + Math.max(0, screenH - weyvBoxH), weyvBoxY)
+                              )}
                               onChange={(e) => {
                                 const val = parseInt(e.target.value, 10);
                                 onUpdateTheme(editingTheme.id, (prev) => ({
@@ -2609,11 +3004,11 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                         </div>
                       </div>
 
-                      {/* Interactive 16:9 Mini Desktop Placement Stage */}
+                      {/* Interactive True-Aspect Mini Desktop Placement Stage */}
                       <div className="md:col-span-5 flex flex-col justify-between rounded-xl p-2.5 bg-[#090b0a]/90 border border-white/[0.08]">
                         <div className="flex items-center justify-between text-[9.5px] font-mono text-white/45 mb-1.5">
                           <span className="flex items-center gap-1">
-                            <Move className="w-3 h-3" style={{ color: uiAccent }} /> DRAG TO PLACE ON {screenW}&times;{screenH}
+                            <Move className="w-3 h-3" style={{ color: uiAccent }} /> DRAG ON {screenW}&times;{screenH} ({stageDpiPct}%)
                           </span>
                           <span>
                             {editingTheme.weyvCustomBox ? 'Custom Active' : 'Click to Place'}
@@ -2623,8 +3018,10 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                         <div
                           ref={weyvStageRef}
                           onPointerDown={handleWeyvStagePointerDown}
-                          className="relative w-full aspect-video rounded-lg overflow-hidden border border-white/15 cursor-crosshair select-none"
+                          className="relative mx-auto rounded-lg overflow-hidden border border-white/15 cursor-grab active:cursor-grabbing select-none"
                           style={{
+                            aspectRatio: `${screenW} / ${screenH}`,
+                            width: `min(100%, calc(210px * ${stageAspect.toFixed(6)}))`,
                             background:
                               matchedBuiltinWallpaper?.previewGradient ||
                               'linear-gradient(135deg, #151b18 0%, #0b0e0c 100%)',
@@ -2640,8 +3037,8 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                           <div
                             className="absolute rounded-md border flex items-center px-1.5 shadow-lg transition-shadow"
                             style={{
-                              left: `${(weyvBoxX / screenW) * 100}%`,
-                              top: `${(weyvBoxY / screenH) * 100}%`,
+                              left: `${Math.max(0, Math.min(100, (localWeyvX / screenW) * 100))}%`,
+                              top: `${Math.max(0, Math.min(100, (localWeyvY / screenH) * 100))}%`,
                               width: `${Math.min(100, (weyvBoxW / screenW) * 100)}%`,
                               height: `${Math.min(100, (weyvBoxH / screenH) * 100)}%`,
                               borderColor: editingTheme.weyvCustomBox
@@ -2957,6 +3354,8 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
         isNativeApp={isNativeApp}
         accentHex={uiAccent}
         settings={settings}
+        updateStatus={updateStatus}
+        checkingUpdates={checkingUpdates}
         weAdjustsWindowsColor={nativeSys?.weAdjustsWindowsColor}
         detectedWallpaperExe={nativeSys?.wallpaperEngineExe}
         detectedRainmeterExe={nativeSys?.rainmeterExe}
@@ -2973,7 +3372,41 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
         onTestOsd={onPreviewToast}
         onTestPeekHud={onPreviewPeekHud}
         onRescanPc={onScanPc}
+        onCheckUpdatesNow={handleManualCheckUpdates}
+        onOpenUpdatePrompt={() => setUpdateModalOpen(true)}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      {/* GITHUB UPDATE PROMPT MODAL */}
+      <UpdatePromptModal
+        open={updateModalOpen}
+        status={updateStatus}
+        accentHex={uiAccent}
+        onAcceptUpdate={() => {
+          setUpdateModalOpen(false);
+          setUpdateStatus((prev) =>
+            prev ? { ...prev, promptDismissedSession: true } : prev
+          );
+          openNativeReleasePage(updateStatus?.releaseUrl);
+        }}
+        onDismissForNow={() => {
+          setUpdateModalOpen(false);
+          setUpdateStatus((prev) =>
+            prev ? { ...prev, promptDismissedSession: true } : prev
+          );
+          dismissNativeUpdatePrompt();
+        }}
+        onSkipVersion={(verTag) => {
+          setUpdateModalOpen(false);
+          setUpdateStatus((prev) =>
+            prev ? { ...prev, promptDismissedSession: true } : prev
+          );
+          onUpdateSettings((prev) => ({
+            ...prev,
+            skippedUpdateVersion: verTag,
+          }));
+          dismissNativeUpdatePrompt(verTag);
+        }}
       />
 
       {/* BOTTOM-LEFT ALL RAINMETER SKINS MANAGER MODAL */}

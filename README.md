@@ -139,7 +139,7 @@ Targets **`Spotify.exe` directly** via WinRT `GlobalSystemMediaTransportControls
 
 ### Windows (PowerShell)
 ```powershell
-git clone https://github.com/<your-username>/meld.git
+git clone https://github.com/yourbodygaurdfr/meld.git
 cd meld
 .\scripts\build.ps1
 # Output: .\release\Meld.exe
@@ -150,7 +150,7 @@ cd meld
 sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
 rustup target add x86_64-pc-windows-gnu
 
-git clone https://github.com/<your-username>/meld.git
+git clone https://github.com/yourbodygaurdfr/meld.git
 cd meld
 bash scripts/build.sh
 # Output: ./release/Meld.exe

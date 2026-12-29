@@ -1,6 +1,6 @@
 use crate::executor::{build_skin_styling_bangs, dispatch_rainmeter_bangs, parse_hex_rgb};
 use crate::models::PersistedConfig;
-use crate::scanner::{capture_live_rainmeter_skins, detect_rainmeter_exe, screen_dimensions};
+use crate::scanner::{capture_live_rainmeter_skins, detect_rainmeter_exe, display_for_window};
 use crate::weyv_sync::WM_APP_WEYV_MAYBE_SPOTIFY_HWND;
 use std::collections::BTreeSet;
 use std::ffi::c_void;
@@ -312,13 +312,16 @@ fn detect_foreground_fullscreen_game() -> Option<HWND> {
             return Some(target);
         }
 
-        let (sw, sh) = screen_dimensions();
+        let mon = display_for_window(target);
         let mut rc: RECT = std::mem::zeroed();
         if GetWindowRect(target, &mut rc) == 0 {
             return None;
         }
 
-        let covers_screen = rc.left <= 0 && rc.top <= 0 && rc.right >= sw && rc.bottom >= sh;
+        let covers_screen = rc.left <= mon.x + 2
+            && rc.top <= mon.y + 2
+            && rc.right >= mon.x + mon.width - 2
+            && rc.bottom >= mon.y + mon.height - 2;
         if !covers_screen {
             return None;
         }

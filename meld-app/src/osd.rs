@@ -1,5 +1,5 @@
 use crate::executor::parse_hex_rgb;
-use crate::scanner::{screen_dimensions, wide_null};
+use crate::scanner::{display_for_cursor, wide_null};
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
@@ -44,6 +44,9 @@ struct OsdAnimState {
     hwnd: isize,
     payload: Option<OsdPayload>,
     tick: u32,
+    mon_x: i32,
+    mon_y: i32,
+    mon_w: i32,
 }
 
 static OSD_STATE: OnceLock<Mutex<OsdAnimState>> = OnceLock::new();
@@ -69,9 +72,13 @@ pub(crate) fn sdf_round_rect(px: f32, py: f32, cx: f32, cy: f32, w: f32, h: f32,
     (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - r
 }
 
-fn render_fenn_notch_frame(hwnd: HWND, payload: &OsdPayload, anim_alpha: f32, y_pos: i32) {
-    let (screen_w, _) = screen_dimensions();
-    let x_pos = (screen_w - CANVAS_W) / 2;
+fn render_fenn_notch_frame(
+    hwnd: HWND,
+    payload: &OsdPayload,
+    anim_alpha: f32,
+    x_pos: i32,
+    y_pos: i32,
+) {
 
     unsafe {
         let mem_dc = CreateCompatibleDC(std::ptr::null_mut());
@@ -529,16 +536,20 @@ unsafe extern "system" fn osd_wnd_proc(
         WM_OSD_SHOW => {
             if let Some(lock) = OSD_STATE.get() {
                 if let Ok(mut st) = lock.lock() {
+                    let mon = display_for_cursor();
+                    st.mon_x = mon.x;
+                    st.mon_y = mon.y;
+                    st.mon_w = mon.width;
                     st.tick = 0;
+                    let x_pos = st.mon_x + (st.mon_w - CANVAS_W) / 2;
+                    let base_y = st.mon_y + SCREEN_TOP_OFFSET;
                     if let Some(ref p) = st.payload {
-                        let (screen_w, _) = screen_dimensions();
-                        let x_pos = (screen_w - CANVAS_W) / 2;
-                        render_fenn_notch_frame(hwnd, p, 0.20, SCREEN_TOP_OFFSET - 12);
+                        render_fenn_notch_frame(hwnd, p, 0.20, x_pos, base_y - 12);
                         SetWindowPos(
                             hwnd,
                             HWND_TOPMOST,
                             x_pos,
-                            SCREEN_TOP_OFFSET - 12,
+                            base_y - 12,
                             0,
                             0,
                             SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
@@ -554,6 +565,8 @@ unsafe extern "system" fn osd_wnd_proc(
                 if let Ok(mut st) = lock.lock() {
                     st.tick += 1;
                     let t = st.tick;
+                    let x_pos = st.mon_x + (st.mon_w - CANVAS_W) / 2;
+                    let base_y = st.mon_y + SCREEN_TOP_OFFSET;
                     let hold_end = 14 + st
                         .payload
                         .as_ref()
@@ -564,20 +577,20 @@ unsafe extern "system" fn osd_wnd_proc(
                     if t <= 14 {
                         let p_norm = t as f32 / 14.0;
                         let ease = 1.0 - (1.0 - p_norm).powi(3);
-                        let y = (SCREEN_TOP_OFFSET - 12) + (12.0 * ease).round() as i32;
+                        let y = (base_y - 12) + (12.0 * ease).round() as i32;
                         if let Some(ref p) = st.payload {
-                            render_fenn_notch_frame(hwnd, p, ease, y);
+                            render_fenn_notch_frame(hwnd, p, ease, x_pos, y);
                         }
                     } else if t == 15 {
                         if let Some(ref p) = st.payload {
-                            render_fenn_notch_frame(hwnd, p, 1.0, SCREEN_TOP_OFFSET);
+                            render_fenn_notch_frame(hwnd, p, 1.0, x_pos, base_y);
                         }
                     } else if t > hold_end && t <= fade_end {
                         let out = (t - hold_end) as f32 / 18.0;
                         let alpha = (1.0 - out).clamp(0.0, 1.0);
-                        let y = SCREEN_TOP_OFFSET - (10.0 * out).round() as i32;
+                        let y = base_y - (10.0 * out).round() as i32;
                         if let Some(ref p) = st.payload {
-                            render_fenn_notch_frame(hwnd, p, alpha, y);
+                            render_fenn_notch_frame(hwnd, p, alpha, x_pos, y);
                         }
                     } else if t > fade_end {
                         KillTimer(hwnd, TIMER_ID_ANIM);
@@ -628,6 +641,9 @@ pub fn init_osd_window() {
                 hwnd: hwnd as isize,
                 payload: None,
                 tick: 0,
+                mon_x: 0,
+                mon_y: 0,
+                mon_w: 1920,
             }));
         }
     }

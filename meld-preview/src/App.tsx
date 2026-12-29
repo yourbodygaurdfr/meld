@@ -150,13 +150,33 @@ export const App: React.FC = () => {
     };
     window.addEventListener('focus', onWindowFocus);
 
+    let lastMetricsSig = `${window.screen?.width ?? 0}x${window.screen?.height ?? 0}@${window.devicePixelRatio ?? 1}`;
+    let resizeDebounce: number | null = null;
+    const onDisplayMetricsMaybeChanged = () => {
+      const nextSig = `${window.screen?.width ?? 0}x${window.screen?.height ?? 0}@${window.devicePixelRatio ?? 1}`;
+      if (nextSig !== lastMetricsSig) {
+        lastMetricsSig = nextSig;
+        if (resizeDebounce) window.clearTimeout(resizeDebounce);
+        resizeDebounce = window.setTimeout(() => {
+          scanNativePc().then((sys) => {
+            if (sys) setNativeSys(sys);
+          });
+        }, 180);
+      }
+    };
+    window.addEventListener('resize', onDisplayMetricsMaybeChanged);
+
     (window as unknown as { __MELD_ON_ACTIVE_THEME__?: (id: string) => void }).__MELD_ON_ACTIVE_THEME__ =
       (id: string) => {
         setActiveThemeId(id);
         setSelectedThemeId(id);
       };
 
-    return () => window.removeEventListener('focus', onWindowFocus);
+    return () => {
+      window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('resize', onDisplayMetricsMaybeChanged);
+      if (resizeDebounce) window.clearTimeout(resizeDebounce);
+    };
   }, [isNative]);
 
   useEffect(() => {
@@ -497,8 +517,11 @@ export const App: React.FC = () => {
     async (opts: { name: string; numpadKey: string; accentHex: string }) => {
       const sw = desktopSnapshot?.screenWidth || nativeSys?.screenWidth || 1920;
       const sh = desktopSnapshot?.screenHeight || nativeSys?.screenHeight || 1080;
+      const dpiPct = desktopSnapshot?.dpiScalePercent || nativeSys?.dpiScalePercent || 100;
+      const dpiFactor = dpiPct / 100;
       const newId = `theme-${Date.now()}`;
-      const weyvCap = isNative ? await captureNativeWeyvLayout() : null;
+      const weyvCap =
+        desktopSnapshot?.weyvLayout || (isNative ? await captureNativeWeyvLayout() : null);
 
       const capturedWidgets =
         desktopSnapshot && desktopSnapshot.activeSkins.length > 0
@@ -531,8 +554,8 @@ export const App: React.FC = () => {
         weyvCustomBox: Boolean(weyvCap && (weyvCap.x !== null || weyvCap.fromLiveWindow)),
         weyvX: weyvCap?.x ?? null,
         weyvY: weyvCap?.y ?? null,
-        weyvWidth: weyvCap?.width ?? 560,
-        weyvHeight: weyvCap?.height ?? 220,
+        weyvWidth: weyvCap?.width ?? Math.round(560 * dpiFactor),
+        weyvHeight: weyvCap?.height ?? Math.round(220 * dpiFactor),
         weyvAlign: weyvCap?.align ?? 'center',
         applyWindowsAccent: false,
         mondTextMode: 'light',
@@ -558,7 +581,10 @@ export const App: React.FC = () => {
   const handleOverwriteThemeWithSnapshot = useCallback(async () => {
     const sw = desktopSnapshot?.screenWidth || nativeSys?.screenWidth || 1920;
     const sh = desktopSnapshot?.screenHeight || nativeSys?.screenHeight || 1080;
-    const weyvCap = isNative ? await captureNativeWeyvLayout() : null;
+    const dpiPct = desktopSnapshot?.dpiScalePercent || nativeSys?.dpiScalePercent || 100;
+    const dpiFactor = dpiPct / 100;
+    const weyvCap =
+      desktopSnapshot?.weyvLayout || (isNative ? await captureNativeWeyvLayout() : null);
     const capturedWidgets =
       desktopSnapshot && desktopSnapshot.activeSkins.length > 0
         ? buildWidgetsMapFromSkins(desktopSnapshot.activeSkins, sw, sh, selectedTheme.widgets)
@@ -581,8 +607,8 @@ export const App: React.FC = () => {
         : prev.weyvCustomBox,
       weyvX: weyvCap ? weyvCap.x : prev.weyvX,
       weyvY: weyvCap ? weyvCap.y : prev.weyvY,
-      weyvWidth: weyvCap?.width ?? prev.weyvWidth ?? 560,
-      weyvHeight: weyvCap?.height ?? prev.weyvHeight ?? 220,
+      weyvWidth: weyvCap?.width ?? prev.weyvWidth ?? Math.round(560 * dpiFactor),
+      weyvHeight: weyvCap?.height ?? prev.weyvHeight ?? Math.round(220 * dpiFactor),
       weyvAlign: weyvCap?.align ?? prev.weyvAlign ?? 'center',
       widgets: capturedWidgets,
     }));

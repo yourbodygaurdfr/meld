@@ -62,10 +62,25 @@ export interface FeatureSettings {
   numpadDivAction?: SpotifyNumpadAction;
   numpadDecAction?: SpotifyNumpadAction;
   launchAtStartup: boolean;
+  enableAutoUpdateCheck?: boolean;
+  skippedUpdateVersion?: string;
   customWallpaperExe: string;
   customRainmeterExe: string;
   customWeyvExe: string;
   customSkinsDir: string;
+}
+
+export interface UpdateStatus {
+  currentVersion: string;
+  latestVersion: string;
+  releaseName: string;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt: string;
+  online: boolean;
+  checked: boolean;
+  updateAvailable: boolean;
+  promptDismissedSession: boolean;
 }
 
 export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
@@ -97,6 +112,8 @@ export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
   numpadDivAction: 'vol_down',
   numpadDecAction: 'mute_toggle',
   launchAtStartup: true,
+  enableAutoUpdateCheck: true,
+  skippedUpdateVersion: '',
   customWallpaperExe: '',
   customRainmeterExe: '',
   customWeyvExe: '',
@@ -153,6 +170,26 @@ export interface DiscoveredSkin {
   windowH?: number;
 }
 
+export interface DisplayMonitorInfo {
+  index: number;
+  deviceName: string;
+  label: string;
+  isPrimary: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  workX: number;
+  workY: number;
+  workWidth: number;
+  workHeight: number;
+  dpiScalePercent: number;
+  logicalWidth: number;
+  logicalHeight: number;
+  orientation: string;
+  refreshHz: number;
+}
+
 export interface ActiveDesktopSnapshot {
   wallpaperProjectPath: string;
   wallpaperTitle: string;
@@ -160,7 +197,11 @@ export interface ActiveDesktopSnapshot {
   wallpaperMediaType: string;
   screenWidth: number;
   screenHeight: number;
+  dpiScalePercent?: number;
+  displayOrientation?: string;
+  suggestedAccent?: string;
   activeSkins: DiscoveredSkin[];
+  weyvLayout?: WeyvCapturedLayout | null;
 }
 
 export interface ThemePreset {
@@ -187,6 +228,7 @@ export interface ThemePreset {
   weyvWidth?: number;
   weyvHeight?: number;
   weyvAlign?: WeyvAlign;
+  previewMonitorIndex?: number;
   applyWindowsAccent: boolean;
   mondTextMode: 'light' | 'accent';
   windowBorderTint: boolean;
@@ -207,6 +249,20 @@ export interface NativeSystemInfo {
   screenWidth: number;
   screenHeight: number;
   dpiScalePercent?: number;
+  displayOrientation?: string;
+  displayRefreshHz?: number;
+  displayCount?: number;
+  virtualX?: number;
+  virtualY?: number;
+  virtualWidth?: number;
+  virtualHeight?: number;
+  workX?: number;
+  workY?: number;
+  workWidth?: number;
+  workHeight?: number;
+  logicalWidth?: number;
+  logicalHeight?: number;
+  displays?: DisplayMonitorInfo[];
   weAdjustsWindowsColor?: boolean;
   wallpaperEngineExe: string;
   rainmeterExe: string;

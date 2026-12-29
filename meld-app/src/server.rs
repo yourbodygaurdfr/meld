@@ -76,6 +76,20 @@ struct CaptureFramePayload {
     workshop_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenReleasePayload {
+    #[serde(default)]
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DismissUpdatePayload {
+    #[serde(default)]
+    skip_version: Option<String>,
+}
+
 pub fn start_ui_server(
     shared_cfg: Arc<Mutex<PersistedConfig>>,
     main_hwnd: HWND,
@@ -148,6 +162,15 @@ fn send_resp(
     let _ = stream.write_all(body);
 }
 
+fn is_allowed_media_extension(p: &str) -> bool {
+    let l = p.to_ascii_lowercase();
+    [
+        ".mp4", ".m4v", ".webm", ".mov", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
+    ]
+    .iter()
+    .any(|ext| l.ends_with(ext))
+}
+
 fn mime_for_path(p: &str) -> &'static str {
     let l = p.to_ascii_lowercase();
     if l.ends_with(".mp4") || l.ends_with(".m4v") {
@@ -164,6 +187,8 @@ fn mime_for_path(p: &str) -> &'static str {
         "image/webp"
     } else if l.ends_with(".bmp") {
         "image/bmp"
+    } else if l.ends_with(".svg") {
+        "image/svg+xml"
     } else {
         "image/jpeg"
     }
@@ -171,6 +196,10 @@ fn mime_for_path(p: &str) -> &'static str {
 
 /// Streams images & full-res Wallpaper Engine `.mp4` / `.webm` videos with HTTP `206 Partial Content` Range support!
 fn stream_local_media_file(mut stream: TcpStream, file_path: &str, range_header: Option<&str>) {
+    if !is_allowed_media_extension(file_path) {
+        send_resp(stream, "403 Forbidden", "text/plain", false, b"Forbidden");
+        return;
+    }
     let Ok(mut file) = fs::File::open(file_path) else {
         send_resp(stream, "404 Not Found", "text/plain", false, b"Not found");
         return;
@@ -268,21 +297,26 @@ fn handle_http_conn(
     for line in header_str.lines() {
         if let Some((k, v)) = line.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse::<usize>().unwrap_or(0);
+                content_len = v.trim().parse::<usize>().unwrap_or(0).min(8 * 1024 * 1024);
             } else if k.trim().eq_ignore_ascii_case("range") {
                 range_hdr = Some(v.trim().to_string());
             }
         }
     }
 
-    let mut body = buf[h_end..total].to_vec();
-    while body.len() < content_len {
+    let mut raw_body = buf[h_end..total].to_vec();
+    while raw_body.len() < content_len {
         let mut chunk = [0u8; 8192];
         match stream.read(&mut chunk) {
             Ok(0) | Err(_) => break,
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
+            Ok(n) => raw_body.extend_from_slice(&chunk[..n]),
         }
     }
+    let body = if content_len > 0 {
+        &raw_body[..raw_body.len().min(content_len)]
+    } else {
+        &raw_body[..]
+    };
 
     let (path, query) = raw_target.split_once('?').unwrap_or((raw_target, ""));
 
@@ -596,6 +630,50 @@ fn handle_http_conn(
         ("POST", "/api/drag-window") => {
             unsafe {
                 let _ = PostMessageW(main_hwnd, WM_APP_DRAG_STUDIO, 0, 0);
+            }
+            send_resp(
+                stream,
+                "200 OK",
+                "application/json",
+                false,
+                b"{\"ok\":true}",
+            );
+        }
+        ("GET", "/api/update-status") => {
+            let st = crate::updater::get_cached_update_status();
+            let out = serde_json::to_vec(&st).unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("POST", "/api/check-updates") => {
+            let st = crate::updater::check_for_updates_now(true);
+            let out = serde_json::to_vec(&st).unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("POST", "/api/open-release-page") => {
+            let req = serde_json::from_slice::<OpenReleasePayload>(&body).ok();
+            crate::updater::dismiss_update_prompt_for_session();
+            crate::updater::open_release_page_in_browser(
+                req.as_ref().and_then(|r| r.url.as_deref()),
+            );
+            send_resp(
+                stream,
+                "200 OK",
+                "application/json",
+                false,
+                b"{\"ok\":true}",
+            );
+        }
+        ("POST", "/api/dismiss-update") => {
+            crate::updater::dismiss_update_prompt_for_session();
+            if let Ok(req) = serde_json::from_slice::<DismissUpdatePayload>(&body) {
+                if let Some(ver) = req.skip_version {
+                    let trimmed = ver.trim().to_string();
+                    if !trimmed.is_empty() {
+                        let mut cfg = shared_cfg.lock().unwrap();
+                        cfg.settings.skipped_update_version = trimmed;
+                        let _ = cfg.save();
+                    }
+                }
             }
             send_resp(
                 stream,

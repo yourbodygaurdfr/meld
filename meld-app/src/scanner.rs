@@ -1,5 +1,6 @@
 use crate::models::{
-    ActiveDesktopSnapshot, DiscoveredSkin, DiscoveredWallpaper, NativeSystemInfo, PersistedConfig,
+    ActiveDesktopSnapshot, DiscoveredSkin, DiscoveredWallpaper, DisplayMonitorInfo,
+    NativeSystemInfo, PersistedConfig,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -7,14 +8,17 @@ use std::ffi::c_void;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, MAX_PATH, RECT};
-use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplaySettingsW,
-    GetDC, GetDeviceCaps, ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DEVMODEW, DIB_RGB_COLORS, ENUM_CURRENT_SETTINGS, HALFTONE,
-    LOGPIXELSX, SRCCOPY,
+use windows_sys::Win32::Foundation::{
+    CloseHandle, BOOL, HWND, INVALID_HANDLE_VALUE, LPARAM, MAX_PATH, POINT, RECT,
 };
-use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+use windows_sys::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors,
+    EnumDisplaySettingsW, GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromPoint,
+    MonitorFromWindow, ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DEVMODEW, DIB_RGB_COLORS, ENUM_CURRENT_SETTINGS, HALFTONE, HDC,
+    HMONITOR, LOGPIXELSX, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST, SRCCOPY,
+};
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
 
 const DESKTOPVERTRES: i32 = 117;
 const DESKTOPHORZRES: i32 = 118;
@@ -34,8 +38,9 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetSystemMetrics, GetWindowRect, GetWindowTextW, IsWindowVisible,
-    SM_CXSCREEN, SM_CYSCREEN,
+    FindWindowExW, FindWindowW, GetCursorPos, GetSystemMetrics, GetWindowRect, GetWindowTextW,
+    IsWindowVisible, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 pub fn wide_null(s: &str) -> Vec<u16> {
@@ -1115,14 +1120,21 @@ fn walk_skins_dir(
                 }
 
                 // Prefer exact live HWND status & coordinates if Rainmeter is currently running!
-                let (is_active, wx, wy, ww, wh) = if let Some(&(lx, ly, lw, lh)) = live_map.get(&full_lower) {
-                    (true, lx, ly, lw, lh)
-                } else if !live_map.is_empty() {
-                    (false, st.window_x, st.window_y, 160, 64)
-                } else {
-                    let act = st.active > 0 && (st.active as usize == idx + 1 || (st.active == 1 && idx == 0));
-                    (act, st.window_x, st.window_y, 160, 64)
-                };
+                let (is_active, wx, wy, ww, wh) =
+                    if let Some(&(lx, ly, lw, lh)) = live_map.get(&full_lower) {
+                        (true, lx, ly, lw, lh)
+                    } else {
+                        let (def_w, def_h) =
+                            default_or_parsed_skin_dimensions(&config_name, &full_path);
+                        if !live_map.is_empty() {
+                            (false, st.window_x, st.window_y, def_w, def_h)
+                        } else {
+                            let act = st.active > 0
+                                && (st.active as usize == idx + 1
+                                    || (st.active == 1 && idx == 0));
+                            (act, st.window_x, st.window_y, def_w, def_h)
+                        }
+                    };
 
                 out.push(DiscoveredSkin {
                     root_suite: root_suite.clone(),
@@ -1236,11 +1248,61 @@ pub fn capture_live_rainmeter_skins(
     (primary_root, all_dirs, discovered)
 }
 
+fn default_or_parsed_skin_dimensions(config_name: &str, ini_path: &Path) -> (i32, i32) {
+    if let Ok(mut f) = fs::File::open(ini_path) {
+        let mut head = [0u8; 4096];
+        if let Ok(n) = f.read(&mut head) {
+            if n > 0 {
+                let text = if n >= 2 && head[0] == 0xFF && head[1] == 0xFE {
+                    let u16s: Vec<u16> = head[2..n]
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect();
+                    String::from_utf16_lossy(&u16s)
+                } else {
+                    String::from_utf8_lossy(&head[..n]).to_string()
+                };
+                let mut sw_opt: Option<i32> = None;
+                let mut sh_opt: Option<i32> = None;
+                for line in text.lines() {
+                    let t = line.trim();
+                    if let Some((k, v)) = t.split_once('=') {
+                        let kl = k.trim().to_ascii_lowercase();
+                        if kl == "skinwidth" {
+                            sw_opt = v.trim().parse::<i32>().ok().filter(|&x| x >= 24);
+                        } else if kl == "skinheight" {
+                            sh_opt = v.trim().parse::<i32>().ok().filter(|&x| x >= 16);
+                        }
+                    }
+                }
+                if let (Some(w), Some(h)) = (sw_opt, sh_opt) {
+                    return (w, h);
+                }
+            }
+        }
+    }
+
+    let c = config_name.to_ascii_lowercase();
+    if c.contains("mond") && c.contains("clock") {
+        (644, 205)
+    } else if c.contains("mond") && c.contains("player") {
+        (330, 116)
+    } else if c.contains("mond") && c.contains("weather") {
+        (280, 104)
+    } else if c.contains("mond") && c.contains("recycle") {
+        (190, 84)
+    } else if c.contains("mond") && c.contains("system") {
+        (230, 112)
+    } else {
+        (220, 76)
+    }
+}
+
 /// Captures the ENTIRE current live Windows Desktop state (active Wallpaper Engine wallpaper +
-/// real 16:9 wallpaper capture + all currently placed Rainmeter skins & exact coordinates)
+/// real wallpaper capture + all placed Rainmeter skins & exact coordinates + live Weyv Lyrics layout)
 /// so the user can arrange their desktop first and save it as a Theme in 1 click!
 pub fn capture_active_desktop_snapshot(cfg: &PersistedConfig) -> ActiveDesktopSnapshot {
-    let (sw, sh) = screen_dimensions();
+    let primary = primary_display_info();
     let we = detect_wallpaper_engine_exe(Some(&cfg.settings.custom_wallpaper_exe));
     let rm = detect_rainmeter_exe(Some(&cfg.settings.custom_rainmeter_exe));
 
@@ -1257,7 +1319,7 @@ pub fn capture_active_desktop_snapshot(cfg: &PersistedConfig) -> ActiveDesktopSn
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| "active".into());
-            // Capture a fresh live 16:9 frame of the desktop wallpaper right now!
+            // Capture a fresh live frame of the desktop wallpaper right now!
             let live_capture = capture_live_wallpaper_bmp(&folder_id);
             let val = fs::read_to_string(&pj_path)
                 .ok()
@@ -1275,6 +1337,21 @@ pub fn capture_active_desktop_snapshot(cfg: &PersistedConfig) -> ActiveDesktopSn
         wp_real_media = live_bmp.to_string_lossy().to_string();
     }
 
+    let suggested_accent = crate::wallpaper_color::resolve_wallpaper_singular_color(
+        if wp_pj_str.is_empty() {
+            None
+        } else {
+            Some(wp_pj_str.as_str())
+        },
+        if wp_real_media.is_empty() {
+            None
+        } else {
+            Some(wp_real_media.as_str())
+        },
+        None,
+        None,
+    );
+
     let custom_skins = if cfg.settings.custom_skins_dir.is_empty() {
         None
     } else {
@@ -1283,26 +1360,285 @@ pub fn capture_active_desktop_snapshot(cfg: &PersistedConfig) -> ActiveDesktopSn
     let (_root, _dirs, all_skins) = capture_live_rainmeter_skins(custom_skins, rm.as_deref());
     let active_skins: Vec<DiscoveredSkin> = all_skins.into_iter().filter(|s| s.active).collect();
 
+    let weyv_layout = if cfg.settings.enable_weyv_sync {
+        Some(crate::weyv_sync::capture_current_weyv_layout(Some(
+            &cfg.settings.custom_weyv_exe,
+        )))
+    } else {
+        None
+    };
+
     ActiveDesktopSnapshot {
         wallpaper_project_path: wp_pj_str,
         wallpaper_title: wp_title,
         wallpaper_real_media_path: wp_real_media,
         wallpaper_media_type: wp_media_type,
-        screen_width: sw,
-        screen_height: sh,
+        screen_width: primary.width,
+        screen_height: primary.height,
+        dpi_scale_percent: primary.dpi_scale_percent,
+        display_orientation: primary.orientation,
+        suggested_accent,
         active_skins,
+        weyv_layout,
     }
 }
 
-/// Always returns TRUE PHYSICAL monitor resolution (e.g. `1920x1080` even when Windows is set to `110%` DPI scaling!).
-/// `EnumDisplaySettingsW(ENUM_CURRENT_SETTINGS)` never undergoes DPI virtualization.
-pub fn screen_dimensions() -> (i32, i32) {
+unsafe fn query_single_hmonitor(hmon: HMONITOR) -> Option<DisplayMonitorInfo> {
+    if hmon.is_null() {
+        return None;
+    }
+    let mut mi: MONITORINFOEXW = std::mem::zeroed();
+    mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    if GetMonitorInfoW(hmon, &mut mi as *mut MONITORINFOEXW as *mut MONITORINFO) == 0 {
+        return None;
+    }
+
+    let is_primary = (mi.monitorInfo.dwFlags & 1) != 0;
+    let rc_mon = mi.monitorInfo.rcMonitor;
+    let rc_work = mi.monitorInfo.rcWork;
+    let dev_name = from_wide(&mi.szDevice);
+
+    let mut width = (rc_mon.right - rc_mon.left).max(320);
+    let mut height = (rc_mon.bottom - rc_mon.top).max(240);
+    let mut refresh_hz = 60u32;
+    let mut raw_orient = 0u32;
+
+    let mut dm: DEVMODEW = std::mem::zeroed();
+    dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    let dev_ptr = if dev_name.is_empty() {
+        std::ptr::null()
+    } else {
+        mi.szDevice.as_ptr()
+    };
+    if EnumDisplaySettingsW(dev_ptr, ENUM_CURRENT_SETTINGS, &mut dm) != 0 {
+        if dm.dmPelsWidth >= 320 && dm.dmPelsHeight >= 240 {
+            width = dm.dmPelsWidth as i32;
+            height = dm.dmPelsHeight as i32;
+        }
+        if dm.dmDisplayFrequency >= 24 && dm.dmDisplayFrequency <= 1000 {
+            refresh_hz = dm.dmDisplayFrequency;
+        }
+        raw_orient = dm.Anonymous1.Anonymous2.dmDisplayOrientation;
+    }
+
+    let orientation = match raw_orient {
+        1 => "Portrait".to_string(),
+        2 => "Landscape (flipped)".to_string(),
+        3 => "Portrait (flipped)".to_string(),
+        _ => {
+            if height > width {
+                "Portrait".to_string()
+            } else {
+                "Landscape".to_string()
+            }
+        }
+    };
+
+    let mut dpi_x = 0u32;
+    let mut dpi_y = 0u32;
+    let dpi_scale_percent =
+        if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0 && dpi_x >= 72 {
+            (((dpi_x as f64) / 96.0) * 100.0).round().clamp(100.0, 500.0) as u32
+        } else {
+            fallback_system_dpi_scale_percent()
+        };
+
+    let logical_width = (((width as f64) * 100.0) / (dpi_scale_percent as f64))
+        .round()
+        .max(320.0) as i32;
+    let logical_height = (((height as f64) * 100.0) / (dpi_scale_percent as f64))
+        .round()
+        .max(240.0) as i32;
+
+    // Scale work_area proportionally if EnumDisplaySettingsW differed from rcMonitor (rare DPI-unaware fallback)
+    let mon_rect_w = (rc_mon.right - rc_mon.left).max(1);
+    let mon_rect_h = (rc_mon.bottom - rc_mon.top).max(1);
+    let (work_x, work_y, work_width, work_height) =
+        if (mon_rect_w - width).abs() <= 2 && (mon_rect_h - height).abs() <= 2 {
+            (
+                rc_work.left,
+                rc_work.top,
+                (rc_work.right - rc_work.left).max(240),
+                (rc_work.bottom - rc_work.top).max(180),
+            )
+        } else {
+            let sx = (width as f64) / (mon_rect_w as f64);
+            let sy = (height as f64) / (mon_rect_h as f64);
+            (
+                ((rc_work.left as f64) * sx).round() as i32,
+                ((rc_work.top as f64) * sy).round() as i32,
+                (((rc_work.right - rc_work.left) as f64) * sx).round().max(240.0) as i32,
+                (((rc_work.bottom - rc_work.top) as f64) * sy).round().max(180.0) as i32,
+            )
+        };
+
+    Some(DisplayMonitorInfo {
+        index: 0,
+        device_name: dev_name,
+        label: String::new(),
+        is_primary,
+        x: rc_mon.left,
+        y: rc_mon.top,
+        width,
+        height,
+        work_x,
+        work_y,
+        work_width,
+        work_height,
+        dpi_scale_percent,
+        logical_width,
+        logical_height,
+        orientation,
+        refresh_hz,
+    })
+}
+
+unsafe extern "system" fn enum_monitors_cb(
+    hmon: HMONITOR,
+    _hdc: HDC,
+    _lprc: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    let list = &mut *(lparam as *mut Vec<DisplayMonitorInfo>);
+    if let Some(info) = query_single_hmonitor(hmon) {
+        list.push(info);
+    }
+    1
+}
+
+/// Enumerates ALL active displays in real time (Primary first, then ordered left-to-right, top-to-bottom)
+/// with exact physical resolution, live per-monitor Windows Scale %, orientation, refresh rate, and work area!
+pub fn query_all_displays() -> Vec<DisplayMonitorInfo> {
+    let mut list: Vec<DisplayMonitorInfo> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(enum_monitors_cb),
+            &mut list as *mut _ as LPARAM,
+        );
+    }
+
+    if list.is_empty() {
+        let (sw, sh) = raw_primary_screen_dimensions();
+        let dpi_pct = fallback_system_dpi_scale_percent();
+        let orient = if sh > sw { "Portrait" } else { "Landscape" }.to_string();
+        return vec![DisplayMonitorInfo {
+            index: 0,
+            device_name: "\\\\.\\DISPLAY1".into(),
+            label: "Display 1 (Primary)".into(),
+            is_primary: true,
+            x: 0,
+            y: 0,
+            width: sw,
+            height: sh,
+            work_x: 0,
+            work_y: 0,
+            work_width: sw,
+            work_height: (sh - 48).max(240),
+            dpi_scale_percent: dpi_pct,
+            logical_width: (((sw as f64) * 100.0) / (dpi_pct as f64)).round() as i32,
+            logical_height: (((sh as f64) * 100.0) / (dpi_pct as f64)).round() as i32,
+            orientation: orient,
+            refresh_hz: 60,
+        }];
+    }
+
+    list.sort_by(|a, b| {
+        b.is_primary
+            .cmp(&a.is_primary)
+            .then_with(|| a.x.cmp(&b.x))
+            .then_with(|| a.y.cmp(&b.y))
+    });
+
+    let total = list.len();
+    for (idx, m) in list.iter_mut().enumerate() {
+        m.index = idx;
+        m.label = if m.is_primary && total > 1 {
+            format!("Display {} (Primary)", idx + 1)
+        } else {
+            format!("Display {}", idx + 1)
+        };
+    }
+
+    list
+}
+
+pub fn primary_display_info() -> DisplayMonitorInfo {
+    query_all_displays()
+        .into_iter()
+        .next()
+        .expect("query_all_displays always returns at least 1 display")
+}
+
+pub fn display_for_point(px: i32, py: i32) -> DisplayMonitorInfo {
+    unsafe {
+        let hmon = MonitorFromPoint(POINT { x: px, y: py }, MONITOR_DEFAULTTONEAREST);
+        if let Some(mut info) = query_single_hmonitor(hmon) {
+            info.label = if info.is_primary {
+                "Display 1 (Primary)".into()
+            } else {
+                "Secondary Display".into()
+            };
+            return info;
+        }
+    }
+    primary_display_info()
+}
+
+pub fn display_for_cursor() -> DisplayMonitorInfo {
+    unsafe {
+        let mut pt: POINT = std::mem::zeroed();
+        if GetCursorPos(&mut pt) != 0 {
+            return display_for_point(pt.x, pt.y);
+        }
+    }
+    primary_display_info()
+}
+
+pub fn display_for_window(hwnd: HWND) -> DisplayMonitorInfo {
+    unsafe {
+        if !hwnd.is_null() {
+            let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if let Some(mut info) = query_single_hmonitor(hmon) {
+                info.label = if info.is_primary {
+                    "Display 1 (Primary)".into()
+                } else {
+                    "Secondary Display".into()
+                };
+                return info;
+            }
+        }
+    }
+    primary_display_info()
+}
+
+pub fn virtual_desktop_bounds(displays: &[DisplayMonitorInfo]) -> (i32, i32, i32, i32) {
+    if !displays.is_empty() {
+        let min_x = displays.iter().map(|d| d.x).min().unwrap_or(0);
+        let min_y = displays.iter().map(|d| d.y).min().unwrap_or(0);
+        let max_x = displays.iter().map(|d| d.x + d.width).max().unwrap_or(1920);
+        let max_y = displays.iter().map(|d| d.y + d.height).max().unwrap_or(1080);
+        if max_x > min_x && max_y > min_y {
+            return (min_x, min_y, max_x - min_x, max_y - min_y);
+        }
+    }
+    unsafe {
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1280);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(720);
+        (vx, vy, vw, vh)
+    }
+}
+
+fn raw_primary_screen_dimensions() -> (i32, i32) {
     unsafe {
         let mut dm: DEVMODEW = std::mem::zeroed();
         dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
         if EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut dm) != 0
-            && dm.dmPelsWidth >= 640
-            && dm.dmPelsHeight >= 480
+            && dm.dmPelsWidth >= 320
+            && dm.dmPelsHeight >= 240
         {
             return (dm.dmPelsWidth as i32, dm.dmPelsHeight as i32);
         }
@@ -1312,7 +1648,7 @@ pub fn screen_dimensions() -> (i32, i32) {
             let dw = GetDeviceCaps(dc, DESKTOPHORZRES);
             let dh = GetDeviceCaps(dc, DESKTOPVERTRES);
             ReleaseDC(std::ptr::null_mut(), dc);
-            if dw >= 640 && dh >= 480 {
+            if dw >= 320 && dh >= 240 {
                 return (dw, dh);
             }
         }
@@ -1323,7 +1659,7 @@ pub fn screen_dimensions() -> (i32, i32) {
     }
 }
 
-pub fn system_dpi_scale_percent() -> u32 {
+fn fallback_system_dpi_scale_percent() -> u32 {
     unsafe {
         let dpi = GetDpiForSystem();
         if dpi >= 72 {
@@ -1341,9 +1677,23 @@ pub fn system_dpi_scale_percent() -> u32 {
     }
 }
 
+/// Always returns TRUE PHYSICAL primary monitor resolution (respecting live Display Orientation & Resolution changes!).
+pub fn screen_dimensions() -> (i32, i32) {
+    let p = primary_display_info();
+    (p.width, p.height)
+}
+
+/// Always returns REAL-TIME primary monitor Windows Scale % via `GetDpiForMonitor(MDT_EFFECTIVE_DPI)`
+/// (unlike `GetDpiForSystem()` which stays stuck at login-time DPI when the user changes Scale % in Windows Settings!).
+#[allow(dead_code)]
+pub fn system_dpi_scale_percent() -> u32 {
+    primary_display_info().dpi_scale_percent
+}
+
 pub fn build_system_info(cfg: &PersistedConfig) -> NativeSystemInfo {
-    let (sw, sh) = screen_dimensions();
-    let dpi_pct = system_dpi_scale_percent();
+    let displays = query_all_displays();
+    let primary = displays[0].clone();
+    let (vx, vy, vw, vh) = virtual_desktop_bounds(&displays);
     let we = detect_wallpaper_engine_exe(Some(&cfg.settings.custom_wallpaper_exe));
     let rm = detect_rainmeter_exe(Some(&cfg.settings.custom_rainmeter_exe));
     let we_adjusts_color = check_we_adjusts_windows_color(we.as_deref());
@@ -1386,9 +1736,23 @@ pub fn build_system_info(cfg: &PersistedConfig) -> NativeSystemInfo {
 
     NativeSystemInfo {
         is_native: true,
-        screen_width: sw,
-        screen_height: sh,
-        dpi_scale_percent: dpi_pct,
+        screen_width: primary.width,
+        screen_height: primary.height,
+        dpi_scale_percent: primary.dpi_scale_percent,
+        display_orientation: primary.orientation.clone(),
+        display_refresh_hz: primary.refresh_hz,
+        display_count: displays.len(),
+        virtual_x: vx,
+        virtual_y: vy,
+        virtual_width: vw,
+        virtual_height: vh,
+        work_x: primary.work_x,
+        work_y: primary.work_y,
+        work_width: primary.work_width,
+        work_height: primary.work_height,
+        logical_width: primary.logical_width,
+        logical_height: primary.logical_height,
+        displays,
         we_adjusts_windows_color: we_adjusts_color,
         wallpaper_engine_exe: we
             .map(|p| p.to_string_lossy().to_string())

@@ -4,6 +4,7 @@ import {
   FeatureSettings,
   NativeSystemInfo,
   ThemePreset,
+  UpdateStatus,
   WeyvCapturedLayout,
 } from './types';
 
@@ -227,4 +228,60 @@ export function getNativeMediaUrl(filePath?: string, bust?: number): string | un
 export function getNativeThumbUrl(filePath?: string): string | undefined {
   if (!filePath || !isRunningInNativeExe()) return undefined;
   return `/api/thumb?path=${encodeURIComponent(filePath)}`;
+}
+
+export async function fetchNativeUpdateStatus(): Promise<UpdateStatus | null> {
+  if (!isRunningInNativeExe()) return null;
+  try {
+    const res = await fetch('/api/update-status');
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function checkNativeUpdatesNow(): Promise<UpdateStatus | null> {
+  if (!isRunningInNativeExe()) return null;
+  try {
+    const res = await fetch('/api/check-updates', { method: 'POST' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function openNativeReleasePage(url?: string): Promise<void> {
+  const safeTarget =
+    url && url.startsWith('https://github.com/yourbodygaurdfr/meld/')
+      ? url
+      : 'https://github.com/yourbodygaurdfr/meld/releases/latest';
+
+  if (!isRunningInNativeExe()) {
+    window.open(safeTarget, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  try {
+    await fetch('/api/open-release-page', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: safeTarget }),
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function dismissNativeUpdatePrompt(skipVersion?: string): Promise<void> {
+  if (!isRunningInNativeExe()) return;
+  try {
+    await fetch('/api/dismiss-update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skipVersion }),
+    });
+  } catch {
+    // ignore
+  }
 }

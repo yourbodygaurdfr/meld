@@ -1,7 +1,7 @@
 use crate::hook::set_studio_hwnd;
-use crate::scanner::{screen_dimensions, system_dpi_scale_percent, wide_null};
-use crate::server::{start_ui_server, RunningUiServer};
 use crate::models::PersistedConfig;
+use crate::scanner::{display_for_cursor, wide_null};
+use crate::server::{start_ui_server, RunningUiServer};
 use flate2::read::GzDecoder;
 use std::ffi::c_void;
 use std::fs;
@@ -23,9 +23,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, LoadIconW, PostMessageW,
-    RegisterClassW, SendMessageW, SetForegroundWindow, ShowWindow, CS_HREDRAW, CS_VREDRAW,
-    HTCAPTION, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_NCLBUTTONDOWN, WM_SIZE, WNDCLASSW,
-    WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_SYSMENU, WS_THICKFRAME,
+    RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, CS_HREDRAW,
+    CS_VREDRAW, HTCAPTION, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_MOVE,
+    WM_NCLBUTTONDOWN, WM_SIZE, WNDCLASSW, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW,
+    WS_SYSMENU, WS_THICKFRAME,
 };
 
 static WV2_LOADER_GZ: &[u8] = include_bytes!("../assets/WebView2Loader.dll.gz");
@@ -361,6 +362,34 @@ unsafe extern "system" fn studio_wnd_proc(
             }
             0
         }
+        WM_MOVE => {
+            if let Ok(guard) = ACTIVE_CTRL_SLOT.lock() {
+                if let Some(ref slot) = *guard {
+                    let ptr = *slot.lock().unwrap() as *mut c_void;
+                    if !ptr.is_null() {
+                        let vtbl = &**(ptr as *const *const ICoreWebView2ControllerVtbl);
+                        let _ = (vtbl.notify_parent_window_position_changed)(ptr);
+                    }
+                }
+            }
+            0
+        }
+        0x02E0 => {
+            // WM_DPICHANGED: seamlessly resize Studio window when dragged across mixed-DPI monitors!
+            if lparam != 0 {
+                let suggested = &*(lparam as *const RECT);
+                let _ = SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    suggested.left,
+                    suggested.top,
+                    (suggested.right - suggested.left).max(480),
+                    (suggested.bottom - suggested.top).max(360),
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            0
+        }
         WM_CLOSE => {
             // Closing window minimizes Meld cleanly into zero-WebView System Tray mode!
             let notify = MAIN_NOTIFY_HWND.load(Ordering::Relaxed) as HWND;
@@ -409,12 +438,12 @@ impl StudioWindow {
             };
             RegisterClassW(&wc);
 
-            let (sw, sh) = screen_dimensions();
-            let dpi_pct = system_dpi_scale_percent().clamp(100, 225) as i32;
-            let win_w = ((1050 * dpi_pct) / 100).min(sw - 56);
-            let win_h = ((720 * dpi_pct) / 100).min(sh - 76);
-            let win_x = (sw - win_w) / 2;
-            let win_y = (sh - win_h) / 2;
+            let mon = display_for_cursor();
+            let dpi_pct = mon.dpi_scale_percent.clamp(100, 300) as i32;
+            let win_w = ((1120 * dpi_pct) / 100).min((mon.work_width - 36).max(640));
+            let win_h = ((740 * dpi_pct) / 100).min((mon.work_height - 36).max(480));
+            let win_x = mon.work_x + ((mon.work_width - win_w) / 2).max(0);
+            let win_y = mon.work_y + ((mon.work_height - win_h) / 2).max(0);
 
             let title = wide_null("Meld · Desktop Theme Deck");
             let hwnd = CreateWindowExW(

@@ -47,9 +47,16 @@ export const SaveDesktopPresetModal: React.FC<SaveDesktopPresetModalProps> = ({
     } else {
       setName(`Desktop Preset ${themes.length + 1}`);
     }
-  }, [open, snapshot?.wallpaperTitle, themes]);
+    if (snapshot?.suggestedAccent && /^#[0-9A-Fa-f]{6}$/.test(snapshot.suggestedAccent)) {
+      setAccentHex(snapshot.suggestedAccent.toUpperCase());
+    }
+  }, [open, snapshot?.wallpaperTitle, snapshot?.suggestedAccent, themes]);
 
   if (!open) return null;
+
+  const snapW = snapshot?.screenWidth || 1920;
+  const snapH = snapshot?.screenHeight || 1080;
+  const snapAspect = snapW / Math.max(1, snapH);
 
   const mediaUrl = snapshot?.wallpaperRealMediaPath
     ? getNativeMediaUrl(snapshot.wallpaperRealMediaPath, Date.now())
@@ -112,9 +119,10 @@ export const SaveDesktopPresetModal: React.FC<SaveDesktopPresetModalProps> = ({
           {/* Captured Live Desktop Summary Card — True Uncropped Monitor Aspect Ratio */}
           <div className="rounded-2xl overflow-hidden bg-white/[0.03] border border-white/[0.08]">
             <div
-              className="relative w-full max-h-56 mx-auto bg-[#0b0e0c] flex items-center justify-center overflow-hidden"
+              className="relative mx-auto bg-[#0b0e0c] flex items-center justify-center overflow-hidden"
               style={{
-                aspectRatio: `${snapshot?.screenWidth || 1920} / ${snapshot?.screenHeight || 1080}`,
+                aspectRatio: `${snapW} / ${snapH}`,
+                width: `min(100%, calc(220px * ${snapAspect.toFixed(6)}))`,
               }}
             >
               {mediaUrl && snapshot?.wallpaperMediaType === 'video' ? (
@@ -124,13 +132,13 @@ export const SaveDesktopPresetModal: React.FC<SaveDesktopPresetModalProps> = ({
                   loop
                   muted
                   playsInline
-                  className="w-full h-full object-contain"
+                  className="w-full h-full object-cover"
                 />
               ) : mediaUrl ? (
                 <img
                   src={mediaUrl}
                   alt="Captured live wallpaper"
-                  className="w-full h-full object-contain"
+                  className="w-full h-full object-cover"
                 />
               ) : (
                 <div
@@ -154,7 +162,8 @@ export const SaveDesktopPresetModal: React.FC<SaveDesktopPresetModalProps> = ({
               <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/85 via-black/45 to-transparent flex items-end justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[10px] font-mono uppercase tracking-wider text-white/60">
-                    Detected Active Wallpaper
+                    Detected Active Wallpaper · {snapW}×{snapH}
+                    {snapshot?.dpiScalePercent ? ` · ${snapshot.dpiScalePercent}% Scale` : ''}
                   </div>
                   <div className="text-[13px] font-semibold text-white truncate">
                     {snapshot?.wallpaperTitle || editingTheme.wallpaperTitle || 'Current Wallpaper'}

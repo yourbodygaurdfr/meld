@@ -1,11 +1,13 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { MondWidgetId, ThemePreset } from '../types';
+import { MondWidgetConfig, MondWidgetId, ThemePreset } from '../types';
 import { AnuratiWord } from './AnuratiWord';
 
 interface MondWidgetsLayerProps {
   theme: ThemePreset;
   screenWidth?: number;
   screenHeight?: number;
+  monitorOriginX?: number;
+  monitorOriginY?: number;
   previewScale?: number;
   interactiveEdit?: boolean;
   selectedWidgetId?: MondWidgetId | null;
@@ -43,10 +45,37 @@ const MONTHS = [
   'DECEMBER',
 ];
 
+/** Canonical unscaled Rainmeter bounding-box dimensions matching `executor.rs` & `scanner.rs` */
+export function resolveSkinBoundingBox(id: string, cfg: MondWidgetConfig): { w: number; h: number } {
+  if (cfg.skinW && cfg.skinW >= 24 && cfg.skinH && cfg.skinH >= 16) {
+    return { w: cfg.skinW, h: cfg.skinH };
+  }
+  const lowerCfg = (cfg.configName || id).toLowerCase();
+  const lowerId = id.toLowerCase();
+  if (lowerId === 'clock' || (lowerCfg.includes('mond') && lowerCfg.includes('clock'))) {
+    return { w: 644, h: 205 };
+  }
+  if (lowerId === 'player' || (lowerCfg.includes('mond') && lowerCfg.includes('player'))) {
+    return { w: 330, h: 116 };
+  }
+  if (lowerId === 'weather' || (lowerCfg.includes('mond') && lowerCfg.includes('weather'))) {
+    return { w: 280, h: 104 };
+  }
+  if (lowerId === 'recycle' || lowerCfg.includes('recycle')) {
+    return { w: 190, h: 84 };
+  }
+  if (lowerId === 'system' || (lowerCfg.includes('mond') && lowerCfg.includes('system'))) {
+    return { w: 230, h: 112 };
+  }
+  return { w: 220, h: 76 };
+}
+
 export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
   theme,
   screenWidth = 1920,
   screenHeight = 1080,
+  monitorOriginX = 0,
+  monitorOriginY = 0,
   previewScale = 1,
   interactiveEdit = false,
   selectedWidgetId = null,
@@ -55,9 +84,9 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [draggingId, setDraggingId] = useState<MondWidgetId | null>(null);
-  const dragGrabOffsetRef = useRef<{ dxPx: number; dyPx: number; topLeftMode: boolean }>({
-    dxPx: 0,
-    dyPx: 0,
+  const dragGrabOffsetRef = useRef<{ dxLocalPx: number; dyLocalPx: number; topLeftMode: boolean }>({
+    dxLocalPx: 0,
+    dyLocalPx: 0,
     topLeftMode: false,
   });
   const [measuredScale, setMeasuredScale] = useState<number | null>(null);
@@ -67,17 +96,19 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || !interactiveEdit) return;
+    if (!el) return;
     const update = () => {
-      if (el.clientWidth > 40 && screenWidth > 0) {
-        setMeasuredScale(el.clientWidth / screenWidth);
+      if (el.clientWidth > 24 && el.clientHeight > 24 && screenWidth > 0 && screenHeight > 0) {
+        const sx = el.clientWidth / screenWidth;
+        const sy = el.clientHeight / screenHeight;
+        setMeasuredScale(Math.min(sx, sy));
       }
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [interactiveEdit, screenWidth]);
+  }, [screenWidth, screenHeight]);
 
   useEffect(() => {
     const t = setInterval(() => {
@@ -94,38 +125,47 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect || rect.width <= 0 || rect.height <= 0) return;
 
-      const cursorPxX = ((e.clientX - rect.left) / rect.width) * screenWidth;
-      const cursorPxY = ((e.clientY - rect.top) / rect.height) * screenHeight;
-      const { dxPx, dyPx, topLeftMode } = dragGrabOffsetRef.current;
+      const cursorLocalX = ((e.clientX - rect.left) / rect.width) * screenWidth;
+      const cursorLocalY = ((e.clientY - rect.top) / rect.height) * screenHeight;
+      const { dxLocalPx, dyLocalPx, topLeftMode } = dragGrabOffsetRef.current;
 
       const wCfg = theme.widgets[draggingId];
-      const sw = wCfg?.skinW && wCfg.skinW > 0 ? wCfg.skinW : 160;
-      const sh = wCfg?.skinH && wCfg.skinH > 0 ? wCfg.skinH : 64;
+      if (!wCfg) return;
+      const { w: rawW, h: rawH } = resolveSkinBoundingBox(draggingId, wCfg);
+      const effScale = wCfg.scale || 1;
+      const sw = Math.round(rawW * effScale);
+      const sh = Math.round(rawH * effScale);
 
-      let exactPxX = Math.round(cursorPxX - dxPx);
-      let exactPxY = Math.round(cursorPxY - dyPx);
+      let localPxX = Math.round(cursorLocalX - dxLocalPx);
+      let localPxY = Math.round(cursorLocalY - dyLocalPx);
 
       if (topLeftMode) {
-        // Snap cleanly to physical screen edges (0, top/left, and right/bottom edges!) when within 6px
-        if (Math.abs(exactPxX) <= 6) exactPxX = 0;
-        if (Math.abs(exactPxY) <= 6) exactPxY = 0;
-        if (Math.abs(exactPxX + sw - screenWidth) <= 6) exactPxX = screenWidth - sw;
-        if (Math.abs(exactPxY + sh - screenHeight) <= 6) exactPxY = screenHeight - sh;
+        // Snap cleanly to monitor edges AND dead-center axes (`localPxX + sw/2 == screenWidth/2`)
+        if (Math.abs(localPxX) <= 6) localPxX = 0;
+        if (Math.abs(localPxY) <= 6) localPxY = 0;
+        if (Math.abs(localPxX + sw - screenWidth) <= 6) localPxX = screenWidth - sw;
+        if (Math.abs(localPxY + sh - screenHeight) <= 6) localPxY = screenHeight - sh;
+        if (Math.abs(localPxX + sw / 2 - screenWidth / 2) <= 8) {
+          localPxX = Math.round(screenWidth / 2 - sw / 2);
+        }
+        if (Math.abs(localPxY + sh / 2 - screenHeight / 2) <= 8) {
+          localPxY = Math.round(screenHeight / 2 - sh / 2);
+        }
 
-        // Allow full edge & slight negative bleed placement without ever forcing inward margins
-        exactPxX = Math.max(-sw + 24, Math.min(screenWidth - 16, exactPxX));
-        exactPxY = Math.max(-sh + 20, Math.min(screenHeight - 16, exactPxY));
+        localPxX = Math.max(-sw + 24, Math.min(screenWidth - 16, localPxX));
+        localPxY = Math.max(-sh + 20, Math.min(screenHeight - 16, localPxY));
       } else {
-        // Center-anchored built-in web demo widgets: allow full 0..100% range too!
-        if (Math.abs(exactPxX - screenWidth / 2) <= 14) exactPxX = Math.round(screenWidth / 2);
-        if (Math.abs(exactPxY - screenHeight / 2) <= 14) exactPxY = Math.round(screenHeight / 2);
-        exactPxX = Math.max(0, Math.min(screenWidth, exactPxX));
-        exactPxY = Math.max(0, Math.min(screenHeight, exactPxY));
+        if (Math.abs(localPxX - screenWidth / 2) <= 10) localPxX = Math.round(screenWidth / 2);
+        if (Math.abs(localPxY - screenHeight / 2) <= 10) localPxY = Math.round(screenHeight / 2);
+        localPxX = Math.max(0, Math.min(screenWidth, localPxX));
+        localPxY = Math.max(0, Math.min(screenHeight, localPxY));
       }
 
-      const pctX = Number(((exactPxX / screenWidth) * 100).toFixed(3));
-      const pctY = Number(((exactPxY / screenHeight) * 100).toFixed(3));
-      onMoveWidget(draggingId, pctX, pctY, exactPxX, exactPxY);
+      const pctX = Number(((localPxX / screenWidth) * 100).toFixed(3));
+      const pctY = Number(((localPxY / screenHeight) * 100).toFixed(3));
+      const exactVirtualX = monitorOriginX + localPxX;
+      const exactVirtualY = monitorOriginY + localPxY;
+      onMoveWidget(draggingId, pctX, pctY, exactVirtualX, exactVirtualY);
     };
 
     const handlePointerUp = () => setDraggingId(null);
@@ -136,7 +176,16 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [draggingId, interactiveEdit, onMoveWidget, screenWidth, screenHeight, theme.widgets]);
+  }, [
+    draggingId,
+    interactiveEdit,
+    onMoveWidget,
+    screenWidth,
+    screenHeight,
+    monitorOriginX,
+    monitorOriginY,
+    theme.widgets,
+  ]);
 
   const primaryColor = theme.mondTextMode === 'accent' ? theme.accentHex : '#F8FAFC';
   const accentColor = theme.accentHex;
@@ -155,8 +204,8 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
     <div ref={containerRef} className="absolute inset-0 pointer-events-none overflow-hidden">
       {interactiveEdit && draggingId && (
         <>
-          <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/20 border-l border-dashed border-white/30" />
-          <div className="absolute top-1/2 left-0 right-0 h-px bg-white/20 border-t border-dashed border-white/30" />
+          <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/25 border-l border-dashed border-white/35" />
+          <div className="absolute top-1/2 left-0 right-0 h-px bg-white/25 border-t border-dashed border-white/35" />
         </>
       )}
 
@@ -165,21 +214,46 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
         if (!cfg) return null;
         const isSelected = interactiveEdit && selectedWidgetId === id;
         const isDragging = draggingId === id;
-        const baseScale = interactiveEdit && measuredScale ? measuredScale : previewScale;
+        const baseScale = measuredScale ?? previewScale;
         const totalScale = baseScale * (cfg.scale || 1);
         const lowerCfg = (cfg.configName || id).toLowerCase();
 
-        const isClock = id === 'clock' || lowerCfg.includes('mond\\clock');
-        const isPlayer = id === 'player' || lowerCfg.includes('mond\\player');
-        const isWeather = id === 'weather' || lowerCfg.includes('mond\\weather');
+        const isClock = id === 'clock' || (lowerCfg.includes('mond') && lowerCfg.includes('clock'));
+        const isPlayer =
+          id === 'player' || (lowerCfg.includes('mond') && lowerCfg.includes('player'));
+        const isWeather =
+          id === 'weather' || (lowerCfg.includes('mond') && lowerCfg.includes('weather'));
         const isRecycle = id === 'recycle' || lowerCfg.includes('recycle');
-        const isSystem = id === 'system' || lowerCfg.includes('mond\\system');
+        const isSystem =
+          id === 'system' || (lowerCfg.includes('mond') && lowerCfg.includes('system'));
 
+        const { w: boxW, h: boxH } = resolveSkinBoundingBox(id, cfg);
         const topLeftMode = cfg.pixelX !== undefined && cfg.pixelY !== undefined;
-        const pxX = topLeftMode ? cfg.pixelX! : Math.round((cfg.x / 100) * screenWidth);
-        const pxY = topLeftMode ? cfg.pixelY! : Math.round((cfg.y / 100) * screenHeight);
-        const leftPct = topLeftMode ? (pxX / screenWidth) * 100 : cfg.x;
-        const topPct = topLeftMode ? (pxY / screenHeight) * 100 : cfg.y;
+
+        const virtualPxX = topLeftMode
+          ? cfg.pixelX!
+          : monitorOriginX + Math.round((cfg.x / 100) * screenWidth);
+        const virtualPxY = topLeftMode
+          ? cfg.pixelY!
+          : monitorOriginY + Math.round((cfg.y / 100) * screenHeight);
+
+        const localPxX = topLeftMode ? cfg.pixelX! - monitorOriginX : Math.round((cfg.x / 100) * screenWidth);
+        const localPxY = topLeftMode ? cfg.pixelY! - monitorOriginY : Math.round((cfg.y / 100) * screenHeight);
+
+        // Skip rendering if skin belongs strictly to a different monitor in multi-display mode
+        if (
+          topLeftMode &&
+          !isDragging &&
+          (localPxX + boxW < -32 ||
+            localPxX > screenWidth + 32 ||
+            localPxY + boxH < -32 ||
+            localPxY > screenHeight + 32)
+        ) {
+          return null;
+        }
+
+        const leftPct = topLeftMode ? (localPxX / screenWidth) * 100 : cfg.x;
+        const topPct = topLeftMode ? (localPxY / screenHeight) * 100 : cfg.y;
         const skinAlpha = Math.max(0.1, Math.min(1, (cfg.opacity ?? 255) / 255));
         const skinColor = cfg.tintWithAccent ? accentColor : primaryColor;
 
@@ -191,15 +265,15 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
               e.stopPropagation();
               const rect = containerRef.current?.getBoundingClientRect();
               if (rect && rect.width > 0 && rect.height > 0) {
-                const cursorPxX = ((e.clientX - rect.left) / rect.width) * screenWidth;
-                const cursorPxY = ((e.clientY - rect.top) / rect.height) * screenHeight;
+                const cursorLocalX = ((e.clientX - rect.left) / rect.width) * screenWidth;
+                const cursorLocalY = ((e.clientY - rect.top) / rect.height) * screenHeight;
                 dragGrabOffsetRef.current = {
-                  dxPx: cursorPxX - pxX,
-                  dyPx: cursorPxY - pxY,
+                  dxLocalPx: cursorLocalX - localPxX,
+                  dyLocalPx: cursorLocalY - localPxY,
                   topLeftMode,
                 };
               } else {
-                dragGrabOffsetRef.current = { dxPx: 0, dyPx: 0, topLeftMode };
+                dragGrabOffsetRef.current = { dxLocalPx: 0, dyLocalPx: 0, topLeftMode };
               }
               onSelectWidget?.(id);
               setDraggingId(id);
@@ -207,6 +281,8 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
             style={{
               left: `${leftPct}%`,
               top: `${topPct}%`,
+              width: `${boxW}px`,
+              height: `${boxH}px`,
               transformOrigin: topLeftMode ? 'top left' : 'center center',
               transform: topLeftMode
                 ? `scale(${cfg.enabled ? totalScale : totalScale * 0.86})`
@@ -216,18 +292,16 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
               opacity: cfg.enabled ? skinAlpha : 0,
               transition: isDragging
                 ? 'opacity 220ms ease'
-                : 'left 460ms cubic-bezier(0.22, 1, 0.36, 1), top 460ms cubic-bezier(0.22, 1, 0.36, 1), opacity 340ms ease, transform 440ms cubic-bezier(0.22, 1, 0.36, 1)',
+                : 'left 380ms cubic-bezier(0.22, 1, 0.36, 1), top 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease, transform 380ms cubic-bezier(0.22, 1, 0.36, 1)',
               pointerEvents: interactiveEdit && cfg.enabled ? 'auto' : 'none',
             }}
-            className={`absolute ${
+            className={`absolute flex items-center justify-center ${
               interactiveEdit && cfg.enabled
-                ? topLeftMode
-                  ? 'cursor-grab active:cursor-grabbing rounded-lg'
-                  : 'cursor-grab active:cursor-grabbing rounded-xl px-3 py-2'
+                ? 'cursor-grab active:cursor-grabbing rounded-xl'
                 : ''
             } ${
               isSelected
-                ? 'ring-2 ring-white/70 bg-black/30 backdrop-blur-[2px]'
+                ? 'ring-2 ring-white/75 bg-black/25 backdrop-blur-[1px]'
                 : interactiveEdit && cfg.enabled
                 ? 'hover:ring-1 hover:ring-white/40 hover:bg-black/15'
                 : ''
@@ -236,26 +310,26 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
             {interactiveEdit && (isDragging || isSelected) && cfg.enabled && (
               <div
                 style={{
-                  transform: `scale(${1 / Math.max(0.35, totalScale)})`,
+                  transform: `scale(${1 / Math.max(0.22, totalScale)})`,
                   transformOrigin: 'bottom center',
                 }}
-                className="absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#101311]/90 border border-white/15 px-2.5 py-0.5 text-[10px] font-mono text-white/90 shadow-lg"
+                className="absolute -top-2 left-1/2 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-full bg-[#101311]/95 border border-white/20 px-2.5 py-0.5 text-[10px] font-mono text-white/95 shadow-lg z-30"
               >
-                {cfg.label} · X:{pxX} Y:{pxY}
+                {cfg.label} · X:{virtualPxX} Y:{virtualPxY} ({boxW}×{boxH})
               </div>
             )}
 
             {isClock ? (
-              <div className="flex flex-col items-center text-center select-none drop-shadow-[0_4px_20px_rgba(0,0,0,0.45)]">
-                <AnuratiWord text={weekday} height={42} gap={22} color={skinColor} />
+              <div className="w-full h-full flex flex-col items-center justify-center text-center select-none drop-shadow-[0_4px_20px_rgba(0,0,0,0.48)]">
+                <AnuratiWord text={weekday} height={46} gap={24} color={skinColor} />
                 <div
-                  className="mt-4 text-[13px] font-normal tracking-[0.26em] uppercase"
-                  style={{ color: skinColor, opacity: 0.92 }}
+                  className="mt-4 text-[14px] font-medium tracking-[0.26em] uppercase"
+                  style={{ color: skinColor, opacity: 0.94 }}
                 >
                   {dayNum} {monthName}, {year}.
                 </div>
                 <div
-                  className="mt-2.5 text-[13px] font-medium tracking-[0.2em]"
+                  className="mt-2.5 text-[15px] font-medium tracking-[0.22em]"
                   style={{ color: accentColor }}
                 >
                   - {hh}:{mm} -
@@ -263,7 +337,7 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
               </div>
             ) : isPlayer ? (
               <div
-                className="w-[290px] select-none drop-shadow-[0_2px_14px_rgba(0,0,0,0.5)]"
+                className="w-[300px] select-none drop-shadow-[0_2px_14px_rgba(0,0,0,0.5)]"
                 style={{ color: skinColor }}
               >
                 <div className="flex items-center gap-2.5 text-[10px] font-medium tracking-[0.12em] opacity-90">
@@ -329,10 +403,10 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
               </div>
             ) : isWeather ? (
               <div
-                className="flex items-center gap-3.5 select-none drop-shadow-[0_2px_14px_rgba(0,0,0,0.45)]"
+                className="flex items-center justify-center gap-3.5 select-none drop-shadow-[0_2px_14px_rgba(0,0,0,0.45)]"
                 style={{ color: primaryColor }}
               >
-                <div className="relative w-9 h-9 flex items-center justify-center">
+                <div className="relative w-10 h-10 flex items-center justify-center">
                   <div
                     className="w-7 h-7 rounded-full shadow-md"
                     style={{ backgroundColor: accentColor, opacity: 0.92 }}
@@ -348,7 +422,7 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
                   </svg>
                 </div>
                 <div className="text-left">
-                  <div className="text-[11.5px] font-semibold tracking-[0.22em] uppercase">
+                  <div className="text-[12px] font-semibold tracking-[0.22em] uppercase">
                     THRISSUR
                   </div>
                   <div className="text-[9.5px] tracking-[0.16em] uppercase opacity-75 mt-0.5">
@@ -358,7 +432,7 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
               </div>
             ) : isRecycle ? (
               <div
-                className="flex items-center gap-3 select-none drop-shadow-[0_2px_14px_rgba(0,0,0,0.5)]"
+                className="flex items-center justify-center gap-3 select-none drop-shadow-[0_2px_14px_rgba(0,0,0,0.5)]"
                 style={{ color: primaryColor }}
               >
                 <div className="text-right leading-tight">
@@ -392,7 +466,7 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
               </div>
             ) : isSystem ? (
               <div
-                className="w-[170px] space-y-2 select-none drop-shadow-[0_2px_14px_rgba(0,0,0,0.5)]"
+                className="w-[180px] space-y-2.5 select-none drop-shadow-[0_2px_14px_rgba(0,0,0,0.5)]"
                 style={{ color: primaryColor }}
               >
                 <div>
@@ -421,12 +495,10 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
                 </div>
               </div>
             ) : (
-              /* Generic Rainmeter Skin Bounding Card matching physical skinW × skinH */
+              /* Generic Rainmeter Skin Bounding Card matching physical boxW × boxH */
               <div
-                className="px-3.5 py-2 rounded-xl border backdrop-blur-md select-none shadow-lg flex flex-col justify-center"
+                className="w-full h-full px-3.5 py-2 rounded-xl border backdrop-blur-md select-none shadow-lg flex flex-col justify-center overflow-hidden"
                 style={{
-                  width: cfg.skinW && cfg.skinW > 40 ? `${cfg.skinW}px` : undefined,
-                  minHeight: cfg.skinH && cfg.skinH > 24 ? `${cfg.skinH}px` : undefined,
                   backgroundColor: 'rgba(14, 17, 15, 0.68)',
                   borderColor: `${accentColor}66`,
                   color: primaryColor,
@@ -436,7 +508,7 @@ export const MondWidgetsLayer: React.FC<MondWidgetsLayerProps> = ({
                   {cfg.label}
                 </div>
                 <div className="text-[10px] font-mono opacity-70 mt-0.5 truncate">
-                  {pxX}px, {pxY}px · {cfg.iniFile}
+                  {virtualPxX}px, {virtualPxY}px · {cfg.iniFile}
                 </div>
               </div>
             )}

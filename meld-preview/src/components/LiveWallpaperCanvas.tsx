@@ -482,9 +482,7 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
         loop
         muted
         playsInline
-        className={`absolute inset-0 w-full h-full ${
-          compact ? 'object-fill' : 'object-cover'
-        } transition-opacity duration-500`}
+        className="absolute inset-0 w-full h-full object-cover transition-opacity duration-500"
       />
     );
   }
@@ -494,9 +492,7 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
       <img
         src={customImageUrl}
         alt="Live wallpaper preview"
-        className={`absolute inset-0 w-full h-full ${
-          compact ? 'object-fill' : 'object-cover'
-        } transition-opacity duration-500`}
+        className="absolute inset-0 w-full h-full object-cover transition-opacity duration-500"
       />
     );
   }

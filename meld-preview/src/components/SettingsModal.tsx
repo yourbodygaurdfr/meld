@@ -11,14 +11,18 @@ import {
   FolderOpen,
   Power,
   RefreshCw,
+  ArrowUpCircle,
+  ExternalLink,
 } from 'lucide-react';
-import { FeatureSettings } from '../types';
+import { FeatureSettings, UpdateStatus } from '../types';
 
 interface SettingsModalProps {
   open: boolean;
   isNativeApp: boolean;
   accentHex: string;
   settings: FeatureSettings;
+  updateStatus?: UpdateStatus | null;
+  checkingUpdates?: boolean;
   weAdjustsWindowsColor?: boolean;
   detectedWallpaperExe?: string;
   detectedRainmeterExe?: string;
@@ -32,6 +36,8 @@ interface SettingsModalProps {
   onTestOsd: () => void;
   onTestPeekHud?: () => void;
   onRescanPc?: () => void;
+  onCheckUpdatesNow?: () => void;
+  onOpenUpdatePrompt?: () => void;
   onClose: () => void;
 }
 
@@ -85,6 +91,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   isNativeApp,
   accentHex,
   settings,
+  updateStatus,
+  checkingUpdates,
   weAdjustsWindowsColor,
   detectedWallpaperExe,
   detectedRainmeterExe,
@@ -98,6 +106,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onTestOsd,
   onTestPeekHud,
   onRescanPc,
+  onCheckUpdatesNow,
+  onOpenUpdatePrompt,
   onClose,
 }) => {
   if (!open) return null;
@@ -444,6 +454,85 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               badge="Boot to Tray"
               onChange={(v) => onUpdateSettings((p) => ({ ...p, launchAtStartup: v }))}
             />
+
+            <ToggleRow
+              title="Automatically Check GitHub for Updates When Online"
+              desc="Quietly checks yourbodygaurdfr/meld on GitHub whenever your PC has an internet connection and asks if you want to open the latest release page when a newer version ships."
+              checked={settings.enableAutoUpdateCheck !== false}
+              accentHex={accentHex}
+              badge="Auto Update Check"
+              onChange={(v) =>
+                onUpdateSettings((p) => ({
+                  ...p,
+                  enableAutoUpdateCheck: v,
+                  skippedUpdateVersion: v ? '' : p.skippedUpdateVersion,
+                }))
+              }
+            />
+
+            <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />
+                  <span className="text-[12px] font-semibold text-white">
+                    Installed Version: v{updateStatus?.currentVersion || '1.6.2'}
+                  </span>
+                  {updateStatus?.updateAvailable && (
+                    <span
+                      className="text-[9.5px] font-mono px-2 py-0.5 rounded-full border font-semibold"
+                      style={{
+                        color: accentHex,
+                        borderColor: `${accentHex}55`,
+                        backgroundColor: `${accentHex}20`,
+                      }}
+                    >
+                      New: {updateStatus.latestVersion}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-white/55 mt-0.5">
+                  {!isNativeApp
+                    ? 'Native Windows build checks https://github.com/yourbodygaurdfr/meld/releases/latest automatically.'
+                    : checkingUpdates
+                      ? 'Checking GitHub Releases...'
+                      : updateStatus?.updateAvailable
+                        ? `Meld ${updateStatus.latestVersion} is ready on GitHub.`
+                        : updateStatus?.checked && updateStatus?.online
+                          ? 'You are running the latest release on GitHub.'
+                          : updateStatus && !updateStatus.online
+                            ? 'Offline — Meld will check GitHub automatically once internet connects.'
+                            : 'Ready to check GitHub Releases.'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {updateStatus?.updateAvailable && onOpenUpdatePrompt && (
+                  <button
+                    type="button"
+                    onClick={onOpenUpdatePrompt}
+                    className="h-8 px-3 rounded-full text-[11px] font-semibold text-[#0c0f0d] flex items-center gap-1.5 cursor-pointer"
+                    style={{ backgroundColor: accentHex }}
+                  >
+                    <span>Update ({updateStatus.latestVersion})</span>
+                    <ExternalLink className="w-3 h-3 stroke-[2.3]" />
+                  </button>
+                )}
+
+                {onCheckUpdatesNow && (
+                  <button
+                    type="button"
+                    onClick={onCheckUpdatesNow}
+                    disabled={Boolean(checkingUpdates)}
+                    className="h-8 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] flex items-center gap-1.5 text-[11px] text-white/85 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${checkingUpdates ? 'animate-spin' : ''}`}
+                    />
+                    <span>{checkingUpdates ? 'Checking...' : 'Check for Updates'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
 
             <div className="space-y-2.5 p-3.5 rounded-2xl bg-white/[0.025] border border-white/[0.06]">
               <div>

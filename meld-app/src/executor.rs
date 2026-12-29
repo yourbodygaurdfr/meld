@@ -1,7 +1,6 @@
 use crate::models::{MondWidgetConfig, PersistedConfig, ThemePreset};
 use crate::scanner::{
-    capture_live_wallpaper_bmp, detect_rainmeter_exe, detect_wallpaper_engine_exe,
-    screen_dimensions, wide_null,
+    capture_live_wallpaper_bmp, detect_rainmeter_exe, detect_wallpaper_engine_exe, wide_null,
 };
 use std::collections::BTreeSet;
 use std::os::windows::process::CommandExt;
@@ -22,7 +21,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn post_daemon_weyv_reconcile() {
     unsafe {
-        let cls = wide_null("MeldBackgroundDaemonV11");
+        let cls = wide_null(crate::DAEMON_WINDOW_CLASS);
         let hwnd = FindWindowW(cls.as_ptr(), std::ptr::null());
         if !hwnd.is_null() {
             let _ = PostMessageW(hwnd, crate::weyv_sync::WM_APP_WEYV_RECONCILE, 0, 0);
@@ -273,11 +272,39 @@ pub fn disable_we_color_override(cfg: &PersistedConfig) -> bool {
     }
 }
 
+fn canonical_skin_size(w: &crate::models::MondWidgetConfig) -> (i32, i32) {
+    if let (Some(sw), Some(sh)) = (w.skin_w, w.skin_h) {
+        if sw >= 24 && sh >= 16 {
+            return (sw, sh);
+        }
+    }
+    let c = w.config_name.to_ascii_lowercase();
+    let id = w.id.to_ascii_lowercase();
+    let (bw, bh) = if (c.contains("mond") && c.contains("clock")) || id == "clock" {
+        (644, 205)
+    } else if (c.contains("mond") && c.contains("player")) || id == "player" {
+        (330, 116)
+    } else if (c.contains("mond") && c.contains("weather")) || id == "weather" {
+        (280, 104)
+    } else if (c.contains("mond") && c.contains("recycle")) || id == "recycle" {
+        (190, 84)
+    } else if (c.contains("mond") && c.contains("system")) || id == "system" {
+        (230, 112)
+    } else {
+        (220, 76)
+    };
+    let s = w.scale.clamp(0.4, 3.0);
+    (((bw as f32) * s).round() as i32, ((bh as f32) * s).round() as i32)
+}
+
 /// Applies the selected theme while strictly respecting every individual toggle in `cfg.settings`
 /// and preserving Mica For Everyone, Windhawk, Fenn, and your locked Windows Accent Color!
 pub fn execute_theme_switch(cfg: &PersistedConfig, theme: &ThemePreset) -> Vec<String> {
     let mut logs = Vec::new();
-    let (screen_w, screen_h) = screen_dimensions();
+    let displays = crate::scanner::query_all_displays();
+    let target_mon = displays
+        .get(theme.preview_monitor_index)
+        .unwrap_or(&displays[0]);
     let settings = &cfg.settings;
 
     let should_sync_accent = settings.enable_windows_accent && theme.apply_windows_accent;
@@ -411,6 +438,28 @@ pub fn execute_theme_switch(cfg: &PersistedConfig, theme: &ThemePreset) -> Vec<S
                 to_deactivate.insert(w.config_name.clone());
             }
         }
+        if !settings.keep_unmanaged_skins {
+            let custom_rm = if settings.custom_rainmeter_exe.is_empty() {
+                None
+            } else {
+                Some(settings.custom_rainmeter_exe.as_str())
+            };
+            let custom_skins = if settings.custom_skins_dir.is_empty() {
+                None
+            } else {
+                Some(settings.custom_skins_dir.as_str())
+            };
+            let rm_exe = crate::scanner::detect_rainmeter_exe(custom_rm);
+            let (_r, _d, live_all) =
+                crate::scanner::capture_live_rainmeter_skins(custom_skins, rm_exe.as_deref());
+            for sk in live_all {
+                let lower = sk.config_name.to_ascii_lowercase();
+                if sk.active && !enabled_configs.contains(&lower) && !pinned_lower.contains(&lower)
+                {
+                    to_deactivate.insert(sk.config_name);
+                }
+            }
+        }
 
         let mut bang_chain = String::new();
         for cfg_name in &to_deactivate {
@@ -422,13 +471,19 @@ pub fn execute_theme_switch(cfg: &PersistedConfig, theme: &ThemePreset) -> Vec<S
 
         for w in theme.widgets.values() {
             if w.enabled {
-                // Use exact captured pixel coordinates when available, otherwise percentage of screen
-                let px = w
-                    .pixel_x
-                    .unwrap_or_else(|| ((w.x / 100.0) * (screen_w as f32)).round() as i32);
-                let py = w
-                    .pixel_y
-                    .unwrap_or_else(|| ((w.y / 100.0) * (screen_h as f32)).round() as i32);
+                // Use exact captured top-left virtual-screen pixel coordinates when available;
+                // otherwise convert center-anchored percentage (w.x%, w.y%) on `target_mon` to top-left `(cx - sw/2, cy - sh/2)`!
+                let (px, py) = match (w.pixel_x, w.pixel_y) {
+                    (Some(x), Some(y)) => (x, y),
+                    _ => {
+                        let (sw_est, sh_est) = canonical_skin_size(w);
+                        let cx = target_mon.x
+                            + ((w.x / 100.0) * (target_mon.width as f32)).round() as i32;
+                        let cy = target_mon.y
+                            + ((w.y / 100.0) * (target_mon.height as f32)).round() as i32;
+                        (cx - sw_est / 2, cy - sh_est / 2)
+                    }
+                };
                 bang_chain.push_str(&format!(
                     "[!ActivateConfig \"{}\" \"{}\"][!Move \"{}\" \"{}\" \"{}\"]",
                     w.config_name, w.ini_file, px, py, w.config_name

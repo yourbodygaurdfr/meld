@@ -155,6 +155,12 @@ pub struct FeatureSettings {
     /// ON BY DEFAULT: Launch Meld silently minimized to System Tray (--background) as soon as Windows starts up!
     #[serde(default = "default_true")]
     pub launch_at_startup: bool,
+    /// ON BY DEFAULT: Automatically check GitHub (`yourbodygaurdfr/meld`) for newer releases when internet is connected
+    #[serde(default = "default_true")]
+    pub enable_auto_update_check: bool,
+    /// Optional tag skipped by the user (e.g. `"v1.6.3"`) so auto-check only prompts again when an even newer version ships
+    #[serde(default)]
+    pub skipped_update_version: String,
     /// Optional user overrides for executables & Rainmeter Skins directory
     #[serde(default)]
     pub custom_wallpaper_exe: String,
@@ -197,6 +203,8 @@ impl Default for FeatureSettings {
             numpad_div_action: "vol_down".into(),
             numpad_dec_action: "mute_toggle".into(),
             launch_at_startup: true,
+            enable_auto_update_check: true,
+            skipped_update_version: String::new(),
             custom_wallpaper_exe: String::new(),
             custom_rainmeter_exe: String::new(),
             custom_weyv_exe: String::new(),
@@ -315,6 +323,9 @@ pub struct ThemePreset {
     pub weyv_height: i32,
     #[serde(default = "default_weyv_align")]
     pub weyv_align: String,
+    /// Selected monitor index in Meld Studio's Live Preview (0 = Primary Display)
+    #[serde(default)]
+    pub preview_monitor_index: usize,
     /// Off by default per-theme as well so Mica For Everyone / Windhawk transparency is preserved
     #[serde(default = "default_false")]
     pub apply_windows_accent: bool,
@@ -372,6 +383,28 @@ pub struct DiscoveredSkin {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DisplayMonitorInfo {
+    pub index: usize,
+    pub device_name: String,
+    pub label: String,
+    pub is_primary: bool,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub work_x: i32,
+    pub work_y: i32,
+    pub work_width: i32,
+    pub work_height: i32,
+    pub dpi_scale_percent: u32,
+    pub logical_width: i32,
+    pub logical_height: i32,
+    pub orientation: String,
+    pub refresh_hz: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ActiveDesktopSnapshot {
     pub wallpaper_project_path: String,
     pub wallpaper_title: String,
@@ -379,7 +412,15 @@ pub struct ActiveDesktopSnapshot {
     pub wallpaper_media_type: String,
     pub screen_width: i32,
     pub screen_height: i32,
+    #[serde(default)]
+    pub dpi_scale_percent: u32,
+    #[serde(default)]
+    pub display_orientation: String,
+    #[serde(default)]
+    pub suggested_accent: String,
     pub active_skins: Vec<DiscoveredSkin>,
+    #[serde(default)]
+    pub weyv_layout: Option<WeyvCapturedLayout>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -401,6 +442,34 @@ pub struct NativeSystemInfo {
     pub screen_width: i32,
     pub screen_height: i32,
     pub dpi_scale_percent: u32,
+    #[serde(default)]
+    pub display_orientation: String,
+    #[serde(default)]
+    pub display_refresh_hz: u32,
+    #[serde(default)]
+    pub display_count: usize,
+    #[serde(default)]
+    pub virtual_x: i32,
+    #[serde(default)]
+    pub virtual_y: i32,
+    #[serde(default)]
+    pub virtual_width: i32,
+    #[serde(default)]
+    pub virtual_height: i32,
+    #[serde(default)]
+    pub work_x: i32,
+    #[serde(default)]
+    pub work_y: i32,
+    #[serde(default)]
+    pub work_width: i32,
+    #[serde(default)]
+    pub work_height: i32,
+    #[serde(default)]
+    pub logical_width: i32,
+    #[serde(default)]
+    pub logical_height: i32,
+    #[serde(default)]
+    pub displays: Vec<DisplayMonitorInfo>,
     pub we_adjusts_windows_color: bool,
     pub wallpaper_engine_exe: String,
     pub rainmeter_exe: String,
@@ -565,6 +634,7 @@ impl PersistedConfig {
                 weyv_width: 560,
                 weyv_height: 220,
                 weyv_align: "center".into(),
+                preview_monitor_index: 0,
                 apply_windows_accent: false,
                 mond_text_mode: "light".into(),
                 window_border_tint: false,
@@ -596,6 +666,7 @@ impl PersistedConfig {
                 weyv_width: 560,
                 weyv_height: 220,
                 weyv_align: "center".into(),
+                preview_monitor_index: 0,
                 apply_windows_accent: false,
                 mond_text_mode: "light".into(),
                 window_border_tint: false,
@@ -627,6 +698,7 @@ impl PersistedConfig {
                 weyv_width: 560,
                 weyv_height: 220,
                 weyv_align: "center".into(),
+                preview_monitor_index: 0,
                 apply_windows_accent: false,
                 mond_text_mode: "accent".into(),
                 window_border_tint: false,
@@ -658,6 +730,7 @@ impl PersistedConfig {
                 weyv_width: 560,
                 weyv_height: 220,
                 weyv_align: "center".into(),
+                preview_monitor_index: 0,
                 apply_windows_accent: false,
                 mond_text_mode: "light".into(),
                 window_border_tint: false,
