@@ -16,10 +16,11 @@ All notable changes to **Meld** are documented in this file.
   - Added spring-physics transitions (`meld-tab-panel`, `meld-modal-pop`, `meld-card-hover`, `meld-press`, `meld-switch-thumb`, `meld-stage-morph`) with `prefers-reduced-motion` support across Meld Studio.
 
 ### Fixed
-- **Pure Wallpaper-Layer Preview (Zero Foreground Windows, Zero Widgets, Never `preview.gif`)**:
-  - Removed root-desktop `BitBlt(GetDC(NULL))` screen capture and `.gif` stage fallbacks. Meld now streams native `.mp4`/`.webm` video, unpacks widescreen textures directly from Wallpaper Engine `scene.pkg` (`PKGV` + `TEXV0005` `PNG`/`JPEG`/`MP4`/`LZ4`/`DXT1`/`DXT5`/`RGBA`), or captures strictly the isolated wallpaper renderer child `HWND` via `PrintWindow` — never capturing Meld, File Explorer, or Rainmeter skins on top.
-- **Full-Fidelity Rainmeter Widget Rendering for All Skins**:
-  - Every Rainmeter widget (not just `Mond`) now renders like it appears on the desktop via transparent `RainmeterMeterWindow` `PrintWindow` PNG snapshots (with Windows 11 `UpdateLayeredWindow` exterior alpha flood-fill + premultiplied fringe recovery) and a native `.ini` meter blueprint parser (`String`, `Image`, `Shape`, `Bar`, `Roundline`).
+- **Pure Wallpaper-Layer Preview + Zero-Clutter GPU Desktop Capture Fallback (`pkg_unpack.rs` & `scanner.rs`)**:
+  - Added full `TEXB0004` embedded MP4 scene-stream parsing, pure-Rust `BC7` / `DXT1` / `DXT3` / `DXT5` / `RGBA8888` texture decoding, LZ4 mipmap decompression, recursive `.pkg` / `.mpkg` scanning, self-healing `wallpaperRealMediaPath` resolution, and uncapped `128 KB` chunked media streaming.
+  - Added zero-clutter GPU desktop capture fallback for D3D11 flip-model / 3D shader / web wallpapers using temporary `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)` on Meld's windows while briefly hiding Rainmeter skins, desktop icons, taskbar, and Weyv Lyrics so nothing ever obstructs the wallpaper.
+- **Unclipped DPI-Safe Rainmeter Widget Rendering for All Skins (`skin_render.rs`)**:
+  - Replaced exact-rect single-pass black flood-fill capture with a `2.25×` oversized DPI-safe capture canvas (`+96 px` margin) and exact **Two-Pass Black `(0,0,0)` + White `(255,255,255)` Matte Extraction** (`alpha = 255 - (C_white - C_black)`), eliminating `125%–200%` DPI glyph clipping, dark edge halos, and opaque interior boxes across all Rainmeter skins, paired with a native `.ini` meter blueprint parser (`String`, `Image`, `Shape`, `Bar`, `Roundline`).
 
 ---
 

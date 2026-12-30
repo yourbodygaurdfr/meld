@@ -23,7 +23,7 @@ Most Windows customization launchers keep a heavy Chromium/Electron runtime resi
 
 - **Zero-WebView Background Daemon (`~2.5–4 MB` RAM · `0.00%` Idle CPU)**: Runs purely on native Win32 kernel hooks (`SetWindowsHookExW`, `SetWinEventHook`, `WaitForSingleObject`, `FindFirstChangeNotificationW`) with **zero polling timers** while idle.
 - **On-Demand Embedded Studio (`WebView2`)**: Opens a full visual Theme Deck & Live Desktop Placement Studio only while you are actively editing presets, then unloads completely the moment you close the window.
-- **Single Portable Executable (`Meld.exe`, `1,021 KB`)**: No installers, no runtime folders, and `100%` safe alongside **Mica For Everyone**, **Windhawk**, **Transparent Zen**, **TranslucentTB**, and **Fenn**.
+- **Single Portable Executable (`Meld.exe`, `~1.3 MB`)**: No installers, no runtime folders, and `100%` safe alongside **Mica For Everyone**, **Windhawk**, **Transparent Zen**, **TranslucentTB**, and **Fenn**.
 
 ---
 
@@ -42,10 +42,11 @@ Most Windows customization launchers keep a heavy Chromium/Electron runtime resi
 
 ---
 
-### 2. Live Wallpaper Engine + Rainmeter Orchestration (`PerMonitorV2` Pixel-Exact)
-- **Wallpaper Engine**: Auto-discovers installed Workshop & local projects (`project.json`), switches scenes seamlessly, controls playback speed & mute state, and includes a **Windows Accent Guard** so Wallpaper Engine never hijacks your taskbar/border colors.
-- **Rainmeter Live Styling (Non-Destructive)**: Activates each theme's exact Rainmeter `.ini` layout (`100%` physical pixel coordinates across `100%–200%` DPI scaling) and applies per-theme `[!SetTransparency]`, `[!ClickThrough]`, `[!ZPos]`, and in-memory `[!SetVariable]` accent tinting without modifying your `.ini` files on disk.
-- **1-Click Snapshot ("Save Current Desktop as Theme")**: Captures your live Wallpaper Engine scene, active Rainmeter skins + coordinates, and live Weyv Lyrics window bounds into a new Numpad preset in one click.
+### 2. Wallpaper Engine + Lively Wallpaper + Rainmeter Orchestration (`v1.7.0`)
+- **Wallpaper Engine (`v1.7.0`)**: Auto-discovers installed Workshop & local projects, unpacks native `scene.pkg` textures (`BC7`, `DXT1/3/5`, `RGBA8888`, `TEXB0004` embedded MP4 streams), falls back to a zero-clutter GPU desktop capture (`WDA_EXCLUDEFROMCAPTURE` + brief overlay hiding so nothing ever blocks the wallpaper), edits per-theme custom properties, and manages global FPS, MSAA, Lockscreen & Screensaver.
+- **Lively Wallpaper (`New in v1.7.0`)**: Full free & open-source Lively Wallpaper support (`https://www.rocksdanister.com/lively/`) with an exclusive engine toggle in Settings (only one wallpaper backend runs at a time), automatic Library discovery, per-theme `LivelyProperties.json` inspector, and global screensaver/lockscreen sync.
+- **Rainmeter Full-Fidelity Live Styling (All Skins Supported)**: Renders **all** installed Rainmeter skins accurately without DPI clipping via `2.25×` oversized Two-Pass Black/White Matte `PrintWindow` capture + `.ini` meter blueprint parsing, paired with `100%` physical pixel coordinates across `100%–200%` DPI scaling, `[!SetTransparency]`, `[!ClickThrough]`, `[!ZPos]`, and non-destructive `[!SetVariable]` accent tinting.
+- **1-Click Snapshot ("Save Current Desktop as Theme")**: Captures your live Wallpaper Engine or Lively Wallpaper scene (+ custom properties), active Rainmeter skins + coordinates, and live Weyv Lyrics window bounds into a new Numpad preset in one click.
 
 <p align="center">
   <img src="docs/screenshots/rainmeter-live-styling.png" width="741" alt="Per-Theme Rainmeter Skin Coordinates and Live Styling" />
@@ -55,7 +56,7 @@ Most Windows customization launchers keep a heavy Chromium/Electron runtime resi
 
 ---
 
-### 3. Weyv Desktop Lyrics Integration (`v1.6.0`)
+### 3. Weyv Desktop Lyrics Integration
 - **Spotify-Gated Lifecycle (`0 MB` Idle Overhead)**: Launches `Weyv.exe` in **Lyrics-only + Desktop-layer mode** strictly when `Spotify.exe` is running (all 24 non-lyrics widgets disabled) and shuts Weyv + helper processes down cleanly the instant Spotify closes.
 - **Per-Theme Lyrics Colour Modes**:
   - **Set Colour (`Solid Colour` or `Vertical Shade`)**: Lock a custom `#HEX` per theme — either as a crisp flat solid colour or a smooth `180°` lighter-to-darker vertical shade.
@@ -104,7 +105,7 @@ Targets **`Spotify.exe` directly** via WinRT `GlobalSystemMediaTransportControls
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────┐
-│                         Meld.exe (~1.00 MB PE32+)                         │
+│                         Meld.exe (~1.30 MB PE32+)                         │
 ├─────────────────────────────────────┬─────────────────────────────────────┤
 │   Always-On Win32 Daemon (~3 MB)    │   On-Demand Studio UI (WebView2)    │
 │ ─────────────────────────────────── │ ─────────────────────────────────── │
@@ -112,8 +113,8 @@ Targets **`Spotify.exe` directly** via WinRT `GlobalSystemMediaTransportControls
 │ • SetWinEventHook Game & App Watch  │ • Ephemeral 127.0.0.1 HTTP Bridge   │
 │ • WinRT GSMTC + CoreAudio Spotify   │ • 16:9 Weyv & Rainmeter Drag Stage  │
 │ • Layered GDI+ Notch OSD & Peek HUD │ • Terminates WebView2 on window X   │
-│ • Wallpaper Engine / Rainmeter /    │   returning RAM right back to ~3 MB │
-│   Weyv Lyrics / Zen CSS Reconcilers │                                     │
+│ • Wallpaper Engine / Lively /       │   returning RAM right back to ~3 MB │
+│   Rainmeter / Weyv / Zen Sync       │                                     │
 └─────────────────────────────────────┴─────────────────────────────────────┘
 ```
 
