@@ -1932,7 +1932,7 @@ h2 {
     opacity: 0.48;
   }
 }
-.example-stage:is(.view-weyv, .view-zen, .view-spotify) .screen-vignette {
+.example-stage:is(.view-windhawk, .view-weyv, .view-zen, .view-spotify) .screen-vignette {
   -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
   background: #05101170;
@@ -2899,3 +2899,76 @@ footer small {
     flex-wrap: wrap;
   }
 }
+
+/* Meld v1.8.0 Bouncy Spring Transitions & Interactive Studio Preview */
+:root {
+  --meld-web-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes meldWsBounceIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0) scale(0.985);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -1.5px, 0) scale(1.004);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes meldWsModalPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.94);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.meld-ws-bounce {
+  animation: meldWsBounceIn 0.28s var(--meld-web-spring) both;
+  will-change: transform, opacity;
+}
+
+.meld-ws-modal {
+  animation: meldWsModalPop 0.28s var(--meld-web-spring) both;
+  will-change: transform, opacity;
+}
+
+.meld-ws-press,
+.btn,
+.studio-tab,
+.app-choice,
+.numpad button {
+  transition:
+    transform 0.24s var(--meld-web-spring),
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.2s ease,
+    color 0.18s ease;
+}
+
+.meld-ws-press:hover {
+  transform: translate3d(0, -1px, 0);
+}
+
+.meld-ws-press:active,
+.btn:active,
+.studio-tab:active {
+  transform: scale(0.96);
+}
+
+.connection.slug-windhawk:hover {
+  color: #fb923c;
+}
+

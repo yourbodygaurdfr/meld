@@ -8,6 +8,8 @@ use std::ffi::c_void;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, BOOL, HWND, INVALID_HANDLE_VALUE, LPARAM, MAX_PATH, POINT, RECT,
 };
@@ -25,6 +27,7 @@ const DESKTOPVERTRES: i32 = 117;
 const DESKTOPHORZRES: i32 = 118;
 const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
 const WDA_NONE_AFFINITY: u32 = 0x0000_0000;
+#[allow(dead_code)]
 const WDA_EXCLUDEFROMCAPTURE_AFFINITY: u32 = 0x0000_0011;
 #[link(name = "user32")]
 extern "system" {
@@ -46,7 +49,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
     IsWindowVisible, SetForegroundWindow, ShowWindow, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
-    SW_SHOWNOACTIVATE,
+    SW_SHOW, SW_SHOWNOACTIVATE,
 };
 
 pub fn wide_null(s: &str) -> Vec<u16> {
@@ -614,7 +617,18 @@ pub fn capture_clean_wallpaper_frame(
             }
         })
         .collect();
-    let out_png_path = wall_cache_dir().join(format!("{}_live.png", safe_key));
+    let safe_key = if safe_key.is_empty() {
+        "theme_screen".to_string()
+    } else {
+        safe_key
+    };
+    let live_png_path = wall_cache_dir().join(format!("{}_live.png", safe_key));
+    let user_capture_path = wall_cache_dir().join(format!("{}_capture.png", safe_key));
+    let target_out_path = if force_minimize_apps {
+        user_capture_path.clone()
+    } else {
+        live_png_path.clone()
+    };
 
     unsafe {
         let root_dc = GetDC(std::ptr::null_mut());
@@ -622,14 +636,20 @@ pub fn capture_clean_wallpaper_frame(
             return fallback_windows_static_wallpaper();
         }
 
-        let (mut sw, mut sh) = screen_dimensions();
+        let primary = primary_display_info();
+        let mon_x = primary.x;
+        let mon_y = primary.y;
+        let mut sw = primary.width.max(640);
+        let mut sh = primary.height.max(360);
         let dc_w = GetDeviceCaps(root_dc, DESKTOPHORZRES);
         let dc_h = GetDeviceCaps(root_dc, DESKTOPVERTRES);
-        if dc_w > sw {
-            sw = dc_w;
-        }
-        if dc_h > sh {
-            sh = dc_h;
+        if mon_x == 0 && mon_y == 0 {
+            if dc_w > sw {
+                sw = dc_w;
+            }
+            if dc_h > sh {
+                sh = dc_h;
+            }
         }
 
         let dst_w = 1600i32.min(sw.max(640));
@@ -685,23 +705,35 @@ pub fn capture_clean_wallpaper_frame(
 
         let mut ok_saved = false;
 
-        let try_encode_dst_to_png = |dst_ptr: *const u8, dest: &Path| -> bool {
-            let raw = std::slice::from_raw_parts(dst_ptr, dst_px_count * 4);
-            let mut non_dark = 0usize;
-            for c in raw.chunks_exact(4).step_by(31) {
-                if c[0] > 12 || c[1] > 12 || c[2] > 12 {
-                    non_dark += 1;
+        let try_encode_dst_to_png =
+            |dst_ptr: *const u8, dest: &Path, allow_dark_scene: bool| -> bool {
+                let raw = std::slice::from_raw_parts(dst_ptr, dst_px_count * 4);
+                if !allow_dark_scene {
+                    let mut non_dark = 0usize;
+                    for c in raw.chunks_exact(4).step_by(31) {
+                        if c[0] > 12 || c[1] > 12 || c[2] > 12 {
+                            non_dark += 1;
+                        }
+                    }
+                    if non_dark < 20 {
+                        return false;
+                    }
+                } else {
+                    // Even on dark minimalist wallpapers, verify buffer isn't 100% pure zero
+                    let any_non_zero = raw
+                        .chunks_exact(4)
+                        .step_by(23)
+                        .any(|c| c[0] > 0 || c[1] > 0 || c[2] > 0);
+                    if !any_non_zero {
+                        return false;
+                    }
                 }
-            }
-            if non_dark < 20 {
-                return false;
-            }
-            let mut rgba = Vec::with_capacity(dst_px_count * 4);
-            for c in raw.chunks_exact(4) {
-                rgba.extend_from_slice(&[c[2], c[1], c[0], 255]);
-            }
-            crate::pkg_unpack::encode_rgba_png(dest, dst_w as u32, dst_h as u32, &rgba)
-        };
+                let mut rgba = Vec::with_capacity(dst_px_count * 4);
+                for c in raw.chunks_exact(4) {
+                    rgba.extend_from_slice(&[c[2], c[1], c[0], 255]);
+                }
+                crate::pkg_unpack::encode_rgba_png(dest, dst_w as u32, dst_h as u32, &rgba)
+            };
 
         if !src_bm.is_null() && !dst_bm.is_null() && !src_bits.is_null() && !dst_bits.is_null() {
             let old_s = SelectObject(src_dc, src_bm as *mut c_void);
@@ -709,26 +741,31 @@ pub fn capture_clean_wallpaper_frame(
             SetStretchBltMode(dst_dc, HALFTONE as i32);
             let src_bytes_len = (sw as usize) * (sh as usize) * 4;
 
-            // TIER A: Direct Child-HWND PrintWindow (works silently on GDI/non-flip renderers)
-            let candidates = collect_wallpaper_only_hwnds();
-            for cand_hwnd in candidates {
-                let mut crc: RECT = std::mem::zeroed();
-                let _ = GetWindowRect(cand_hwnd, &mut crc);
-                let cw = (crc.right - crc.left).clamp(320, sw);
-                let ch = (crc.bottom - crc.top).clamp(200, sh);
+            // TIER A: Direct Child-HWND PrintWindow ONLY for silent background captures (`!force_minimize_apps`).
+            // When the user explicitly clicks "Capture Screen" (`force_minimize_apps == true`), skip PrintWindow so
+            // 3D Shaders, WebGL, Lively scenes, and Flip-Model SwapChains are captured directly from the live GPU desktop!
+            if !force_minimize_apps {
+                let candidates = collect_wallpaper_only_hwnds();
+                for cand_hwnd in candidates {
+                    let mut crc: RECT = std::mem::zeroed();
+                    let _ = GetWindowRect(cand_hwnd, &mut crc);
+                    let cw = (crc.right - crc.left).clamp(320, sw);
+                    let ch = (crc.bottom - crc.top).clamp(200, sh);
 
-                std::ptr::write_bytes(src_bits as *mut u8, 0, src_bytes_len);
-                if PrintWindow(cand_hwnd, src_dc, PW_RENDERFULLCONTENT) != 0 {
-                    std::ptr::write_bytes(dst_bits as *mut u8, 0, dst_px_count * 4);
-                    let _ = StretchBlt(dst_dc, 0, 0, dst_w, dst_h, src_dc, 0, 0, cw, ch, SRCCOPY);
-                    if try_encode_dst_to_png(dst_bits as *const u8, &out_png_path) {
-                        ok_saved = true;
-                        break;
+                    std::ptr::write_bytes(src_bits as *mut u8, 0, src_bytes_len);
+                    if PrintWindow(cand_hwnd, src_dc, PW_RENDERFULLCONTENT) != 0 {
+                        std::ptr::write_bytes(dst_bits as *mut u8, 0, dst_px_count * 4);
+                        let _ =
+                            StretchBlt(dst_dc, 0, 0, dst_w, dst_h, src_dc, 0, 0, cw, ch, SRCCOPY);
+                        if try_encode_dst_to_png(dst_bits as *const u8, &target_out_path, false) {
+                            ok_saved = true;
+                            break;
+                        }
                     }
                 }
             }
 
-            // TIER B: Zero-Clutter GPU Desktop Screenshot (`StretchBlt(root_dc)`) when PrintWindow returned black!
+            // TIER B: Zero-Clutter GPU Desktop Screenshot (`StretchBlt(root_dc)`)
             if !ok_saved {
                 let mut scan_ctx = DesktopCaptureScanCtx {
                     meld_pid: GetCurrentProcessId(),
@@ -739,7 +776,7 @@ pub fn capture_clean_wallpaper_frame(
                     app_occluders: Vec::new(),
                 };
                 let studio = crate::hook::get_studio_hwnd();
-                if !studio.is_null() {
+                if !studio.is_null() && !scan_ctx.meld_hwnds.contains(&studio) {
                     scan_ctx.meld_hwnds.push(studio);
                 }
                 let _ = EnumWindows(
@@ -748,33 +785,42 @@ pub fn capture_clean_wallpaper_frame(
                 );
 
                 if scan_ctx.app_occluders.is_empty() || force_minimize_apps {
-                    // 1. Make Meld Studio & Meld popups 100% invisible to DWM screen capture (zero flicker!)
+                    // IMPORTANT: Never use WDA_EXCLUDEFROMCAPTURE with GDI GetDC(NULL) StretchBlt!
+                    // On Windows 10/11, WDA_EXCLUDEFROMCAPTURE renders the window as a solid #000000 black box
+                    // in GDI captures instead of revealing the desktop behind it!
+                    // Instead, briefly hide Meld's visible windows for ~80ms during clean capture, then restore!
+                    let mut hidden_meld_hwnds: Vec<HWND> = Vec::new();
                     for &mh in &scan_ctx.meld_hwnds {
-                        let _ = SetWindowDisplayAffinity(mh, WDA_EXCLUDEFROMCAPTURE_AFFINITY);
+                        if IsWindowVisible(mh) != 0 {
+                            let _ = ShowWindow(mh, SW_HIDE);
+                            hidden_meld_hwnds.push(mh);
+                        }
                     }
 
-                    // 2. If user explicitly clicked "Clean Screenshot" with apps open behind Meld, minimize them briefly
+                    // Minimize covering third-party apps if user explicitly clicked "Capture Screen"
                     if force_minimize_apps && !scan_ctx.app_occluders.is_empty() {
                         for &ah in &scan_ctx.app_occluders {
                             let _ = ShowWindow(ah, SW_MINIMIZE);
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(220));
+                        std::thread::sleep(std::time::Duration::from_millis(180));
                     }
 
-                    // 3. Hide Rainmeter widgets, Desktop Icons (`SHELLDLL_DefView`), Taskbar & Weyv Lyrics for ~1 frame
+                    // Hide Rainmeter widgets, Desktop Icons (`SHELLDLL_DefView`), Taskbar & Weyv Lyrics for ~2 frames
                     for &oh in &scan_ctx.overlay_hwnds {
                         let _ = ShowWindow(oh, SW_HIDE);
                     }
 
                     let _ = DwmFlush();
-                    std::thread::sleep(std::time::Duration::from_millis(18));
+                    std::thread::sleep(std::time::Duration::from_millis(75));
                     let _ = DwmFlush();
 
-                    // 4. Snap pure GPU-rendered live desktop wallpaper!
+                    // Snap pure GPU-rendered live desktop wallpaper from the primary monitor!
                     std::ptr::write_bytes(dst_bits as *mut u8, 0, dst_px_count * 4);
-                    let _ = StretchBlt(dst_dc, 0, 0, dst_w, dst_h, root_dc, 0, 0, sw, sh, SRCCOPY);
+                    let blt_ok = StretchBlt(
+                        dst_dc, 0, 0, dst_w, dst_h, root_dc, mon_x, mon_y, sw, sh, SRCCOPY,
+                    ) != 0;
 
-                    // 5. Immediately restore Desktop Icons, Taskbar, Rainmeter widgets, apps, and Meld capture affinity!
+                    // Immediately restore Desktop Icons, Taskbar, Rainmeter widgets, apps, and Meld Studio!
                     for &oh in scan_ctx.overlay_hwnds.iter().rev() {
                         let _ = ShowWindow(oh, SW_SHOWNOACTIVATE);
                     }
@@ -782,16 +828,28 @@ pub fn capture_clean_wallpaper_frame(
                         for &ah in scan_ctx.app_occluders.iter().rev() {
                             let _ = ShowWindow(ah, SW_RESTORE);
                         }
-                        if !studio.is_null() {
-                            let _ = SetForegroundWindow(studio);
-                        }
+                    }
+                    for &mh in hidden_meld_hwnds.iter().rev() {
+                        let _ = ShowWindow(mh, SW_SHOW);
+                    }
+                    if !studio.is_null() && !hidden_meld_hwnds.is_empty() {
+                        let _ = SetForegroundWindow(studio);
                     }
                     for &mh in &scan_ctx.meld_hwnds {
                         let _ = SetWindowDisplayAffinity(mh, WDA_NONE_AFFINITY);
                     }
 
-                    if try_encode_dst_to_png(dst_bits as *const u8, &out_png_path) {
+                    if blt_ok
+                        && try_encode_dst_to_png(
+                            dst_bits as *const u8,
+                            &target_out_path,
+                            force_minimize_apps,
+                        )
+                    {
                         ok_saved = true;
+                        if force_minimize_apps {
+                            let _ = fs::copy(&target_out_path, &live_png_path);
+                        }
                     }
                 }
             }
@@ -811,7 +869,10 @@ pub fn capture_clean_wallpaper_frame(
         ReleaseDC(std::ptr::null_mut(), root_dc);
 
         if ok_saved {
-            Some(out_png_path)
+            update_cached_wallpaper_media(&safe_key, &target_out_path);
+            Some(target_out_path)
+        } else if force_minimize_apps {
+            fallback_windows_static_wallpaper()
         } else {
             None
         }
@@ -951,8 +1012,35 @@ fn extract_scene_pkg_artwork(folder: &Path, folder_id: &str) -> Option<PathBuf> 
 /// Resolves the REAL wallpaper media (full-res video `.mp4`/`.webm`, real background image, unpacked `scene.pkg` / `materials/*.tex` video or texture,
 /// or clean zero-clutter live screenshot) so foreground apps and Rainmeter widgets NEVER appear in the preview!
 pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str) -> (String, Option<PathBuf>) {
+    resolve_real_wallpaper_media_inner(folder, val, folder_id, true)
+}
+
+/// Instant (<0.05ms) wallpaper media resolver used during gallery enumeration — checks explicit user captures,
+/// direct video/image files, and already-unpacked `wall_cache_v3` / `wall_cache_v2` assets WITHOUT blocking on `scene.pkg` decompression!
+pub fn resolve_real_wallpaper_media_fast(
+    folder: &Path,
+    val: &Value,
+    folder_id: &str,
+) -> (String, Option<PathBuf>) {
+    resolve_real_wallpaper_media_inner(folder, val, folder_id, false)
+}
+
+fn resolve_real_wallpaper_media_inner(
+    folder: &Path,
+    val: &Value,
+    folder_id: &str,
+    allow_heavy_unpack: bool,
+) -> (String, Option<PathBuf>) {
+    let user_capture_png = wall_cache_dir().join(format!("{}_capture.png", folder_id));
     let live_png = wall_cache_dir().join(format!("{}_live.png", folder_id));
     let renderer_bmp = wall_cache_dir().join(format!("{}_renderer.bmp", folder_id));
+    let cached_pkg_jpg = wall_cache_dir().join(format!("{}_pkg.jpg", folder_id));
+    let cached_pkg_png = wall_cache_dir().join(format!("{}_pkg.png", folder_id));
+
+    // 0. Explicit user "Capture Screen" snapshot ALWAYS takes top priority so custom shaders/scenes stay faithful!
+    if user_capture_png.is_file() {
+        return ("image".into(), Some(user_capture_png));
+    }
 
     let main_file = val.get("file").and_then(|v| v.as_str()).unwrap_or("");
     let wp_type = val
@@ -998,17 +1086,38 @@ pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str)
         }
     }
 
-    // 3. Unpack `scene.pkg` / `gifscene.pkg` / `*.mpkg` (`PKGV` + `TEXV0005` + `TEXB0001..0004` MP4/BC7/DXT1-5/RGBA)
-    //    AND scan loose `materials/*.tex`, `videos/*.mp4`, and subfolder backgrounds!
-    if let Some((pkg_mtype, pkg_media)) =
-        crate::pkg_unpack::unpack_wallpaper_folder_media(folder, folder_id)
-    {
+    // 3a. Instant check for already-unpacked `wall_cache_v3` asset (`0.01ms`)
+    if let Some((pkg_mtype, pkg_media)) = crate::pkg_unpack::find_cached_unpacked_asset(folder_id) {
         let mapped = if pkg_mtype == "video" { "video" } else { "image" };
         return (mapped.into(), Some(pkg_media));
     }
+    if cached_pkg_jpg.is_file() {
+        return ("image".into(), Some(cached_pkg_jpg));
+    }
+    if cached_pkg_png.is_file() {
+        return ("image".into(), Some(cached_pkg_png));
+    }
 
-    if let Some(pkg_art) = extract_scene_pkg_artwork(folder, folder_id) {
-        return ("image".into(), Some(pkg_art));
+    // 3b. Heavy `scene.pkg` / `.tex` decompression ONLY when explicitly requested for a single active/selected wallpaper!
+    if allow_heavy_unpack {
+        static UNPACK_ATTEMPTED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+        let attempted_mtx = UNPACK_ATTEMPTED.get_or_init(|| Mutex::new(HashSet::new()));
+        let first_attempt = attempted_mtx
+            .lock()
+            .map(|mut set| set.insert(folder.to_string_lossy().to_ascii_lowercase()))
+            .unwrap_or(true);
+
+        if first_attempt {
+            if let Some((pkg_mtype, pkg_media)) =
+                crate::pkg_unpack::unpack_wallpaper_folder_media(folder, folder_id)
+            {
+                let mapped = if pkg_mtype == "video" { "video" } else { "image" };
+                return (mapped.into(), Some(pkg_media));
+            }
+            if let Some(pkg_art) = extract_scene_pkg_artwork(folder, folder_id) {
+                return ("image".into(), Some(pkg_art));
+            }
+        }
     }
 
     // 4. Clean zero-clutter live wallpaper screenshot (`_live.png` or `_renderer.bmp`)
@@ -1022,8 +1131,109 @@ pub fn resolve_real_wallpaper_media(folder: &Path, val: &Value, folder_id: &str)
     (wp_type, None)
 }
 
+#[derive(Default)]
+struct WallpaperScanMemCache {
+    last_scan_at: Option<Instant>,
+    wallpapers: Vec<DiscoveredWallpaper>,
+    by_pj_lower: HashMap<String, DiscoveredWallpaper>,
+}
+
+static WALLPAPER_SCAN_CACHE: OnceLock<Mutex<WallpaperScanMemCache>> = OnceLock::new();
+static SKIN_ROOTS_CACHE: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
+
+fn update_cached_wallpaper_media(workshop_or_key: &str, new_media: &Path) {
+    let mtx = WALLPAPER_SCAN_CACHE.get_or_init(|| Mutex::new(WallpaperScanMemCache::default()));
+    if let Ok(mut guard) = mtx.lock() {
+        let new_str = new_media.to_string_lossy().to_string();
+        for wp in &mut guard.wallpapers {
+            if wp.workshop_id.eq_ignore_ascii_case(workshop_or_key)
+                || wp.id.eq_ignore_ascii_case(workshop_or_key)
+            {
+                wp.media_type = "image".to_string();
+                wp.real_media_path = Some(new_str.clone());
+            }
+        }
+        for wp in guard.by_pj_lower.values_mut() {
+            if wp.workshop_id.eq_ignore_ascii_case(workshop_or_key)
+                || wp.id.eq_ignore_ascii_case(workshop_or_key)
+            {
+                wp.media_type = "image".to_string();
+                wp.real_media_path = Some(new_str.clone());
+            }
+        }
+    }
+}
+
+/// On-demand single-wallpaper unpacker (`GET /api/ensure-wallpaper-media?path=...`) so selecting a Scene wallpaper
+/// unpacks its `scene.pkg` in the background without ever stalling gallery scrolling or tab switches!
+pub fn ensure_single_wallpaper_media(project_json_path: &str) -> Option<(String, String)> {
+    let pj = PathBuf::from(project_json_path);
+    let folder = pj.parent()?;
+    if !pj.is_file() {
+        return None;
+    }
+    let raw = fs::read_to_string(&pj).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    let folder_id = folder
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "local".into());
+
+    let (mtype, mpath) = resolve_real_wallpaper_media(folder, &val, &folder_id);
+    let resolved_path = mpath?;
+    let path_str = resolved_path.to_string_lossy().to_string();
+
+    let mtx = WALLPAPER_SCAN_CACHE.get_or_init(|| Mutex::new(WallpaperScanMemCache::default()));
+    if let Ok(mut guard) = mtx.lock() {
+        let pj_lower = pj.to_string_lossy().to_ascii_lowercase();
+        if let Some(entry) = guard.by_pj_lower.get_mut(&pj_lower) {
+            entry.media_type = mtype.clone();
+            entry.real_media_path = Some(path_str.clone());
+        }
+        for wp in &mut guard.wallpapers {
+            if wp
+                .project_json_path
+                .as_deref()
+                .map(|p| p.eq_ignore_ascii_case(project_json_path))
+                .unwrap_or(false)
+            {
+                wp.media_type = mtype.clone();
+                wp.real_media_path = Some(path_str.clone());
+            }
+        }
+    }
+
+    Some((mtype, path_str))
+}
+
+#[allow(dead_code)]
 pub fn scan_wallpapers(we_exe: Option<&Path>, active_pj: Option<&Path>) -> Vec<DiscoveredWallpaper> {
+    scan_wallpapers_cached(we_exe, active_pj, false)
+}
+
+pub fn scan_wallpapers_cached(
+    we_exe: Option<&Path>,
+    active_pj: Option<&Path>,
+    force_refresh: bool,
+) -> Vec<DiscoveredWallpaper> {
+    let mtx = WALLPAPER_SCAN_CACHE.get_or_init(|| Mutex::new(WallpaperScanMemCache::default()));
+    if !force_refresh {
+        if let Ok(guard) = mtx.lock() {
+            if let Some(ts) = guard.last_scan_at {
+                if ts.elapsed() < Duration::from_secs(60) && !guard.wallpapers.is_empty() {
+                    return guard.wallpapers.clone();
+                }
+            }
+        }
+    }
+
+    let prev_lookup: HashMap<String, DiscoveredWallpaper> = mtx
+        .lock()
+        .map(|g| g.by_pj_lower.clone())
+        .unwrap_or_default();
+
     let mut results = Vec::new();
+    let mut new_map: HashMap<String, DiscoveredWallpaper> = HashMap::new();
     let mut seen_paths = HashSet::new();
     let mut project_roots = Vec::new();
 
@@ -1062,9 +1272,19 @@ pub fn scan_wallpapers(we_exe: Option<&Path>, active_pj: Option<&Path>) -> Vec<D
                 continue;
             }
             let pj_key = pj.to_string_lossy().to_ascii_lowercase();
-            if !seen_paths.insert(pj_key) {
+            if !seen_paths.insert(pj_key.clone()) {
                 continue;
             }
+
+            // Fast reuse of already-parsed metadata/color when not forcing a deep rescan!
+            if !force_refresh {
+                if let Some(cached_wp) = prev_lookup.get(&pj_key) {
+                    new_map.insert(pj_key, cached_wp.clone());
+                    results.push(cached_wp.clone());
+                    continue;
+                }
+            }
+
             let Ok(raw) = fs::read_to_string(&pj) else {
                 continue;
             };
@@ -1089,32 +1309,41 @@ pub fn scan_wallpapers(we_exe: Option<&Path>, active_pj: Option<&Path>) -> Vec<D
                 .map(|p| folder.join(p))
                 .filter(|p| p.is_file());
 
-            let (mut media_type, mut real_media) =
-                resolve_real_wallpaper_media(&folder, &val, &folder_id);
+            let is_active_wp = active_pj
+                .map(|act| act.to_string_lossy().eq_ignore_ascii_case(&pj.to_string_lossy()))
+                .unwrap_or(false);
 
-            // Only attempt clean child-renderer PrintWindow if no direct video/image/scene.pkg asset was found
-            if real_media.is_none() {
-                if let Some(act) = active_pj {
-                    if act.to_string_lossy().eq_ignore_ascii_case(&pj.to_string_lossy()) {
-                        if let Some(clean_bmp) = capture_live_wallpaper_bmp(&folder_id) {
-                            media_type = "image".into();
-                            real_media = Some(clean_bmp);
-                        }
-                    }
+            // Only allow heavy `scene.pkg` unpack synchronously for the single currently active desktop wallpaper!
+            let (mut media_type, mut real_media) = if is_active_wp {
+                resolve_real_wallpaper_media(&folder, &val, &folder_id)
+            } else {
+                resolve_real_wallpaper_media_fast(&folder, &val, &folder_id)
+            };
+
+            if real_media.is_none() && is_active_wp {
+                if let Some(clean_bmp) = capture_live_wallpaper_bmp(&folder_id) {
+                    media_type = "image".into();
+                    real_media = Some(clean_bmp);
                 }
             }
 
             let pj_str = pj.to_string_lossy().to_string();
             let prev_str = preview_file.map(|p| p.to_string_lossy().to_string());
             let real_str = real_media.map(|p| p.to_string_lossy().to_string());
-            let wp_color = crate::wallpaper_color::resolve_wallpaper_singular_color(
-                Some(&pj_str),
-                real_str.as_deref(),
-                prev_str.as_deref(),
-                None,
-            );
 
-            results.push(DiscoveredWallpaper {
+            let wp_color = prev_lookup
+                .get(&pj_key)
+                .map(|old| old.wallpaper_color.clone())
+                .unwrap_or_else(|| {
+                    crate::wallpaper_color::resolve_wallpaper_singular_color(
+                        Some(&pj_str),
+                        prev_str.as_deref().or(real_str.as_deref()),
+                        prev_str.as_deref(),
+                        None,
+                    )
+                });
+
+            let item = DiscoveredWallpaper {
                 id: format!("we-{}", folder_id),
                 title,
                 workshop_id: folder_id,
@@ -1134,9 +1363,18 @@ pub fn scan_wallpapers(we_exe: Option<&Path>, active_pj: Option<&Path>) -> Vec<D
                 real_media_path: real_str,
                 media_type,
                 provider: "wallpaper_engine".into(),
-            });
+            };
+            new_map.insert(pj_key, item.clone());
+            results.push(item);
         }
     }
+
+    if let Ok(mut guard) = mtx.lock() {
+        guard.last_scan_at = Some(Instant::now());
+        guard.wallpapers = results.clone();
+        guard.by_pj_lower = new_map;
+    }
+
     results
 }
 
@@ -1481,6 +1719,9 @@ pub fn capture_live_rainmeter_skins(
     }
 
     let (roots, ini_states) = collect_all_skin_roots(custom_skins_dir, rm_exe, &live_roots);
+    if let Ok(mut guard) = SKIN_ROOTS_CACHE.get_or_init(|| Mutex::new(Vec::new())).lock() {
+        *guard = roots.clone();
+    }
     let primary_root = roots.first().cloned().unwrap_or_else(|| {
         std::env::var_os("USERPROFILE")
             .map(PathBuf::from)
@@ -2006,6 +2247,7 @@ fn fallback_system_dpi_scale_percent() -> u32 {
 }
 
 /// Always returns TRUE PHYSICAL primary monitor resolution (respecting live Display Orientation & Resolution changes!).
+#[allow(dead_code)]
 pub fn screen_dimensions() -> (i32, i32) {
     let p = primary_display_info();
     (p.width, p.height)
@@ -2018,7 +2260,52 @@ pub fn system_dpi_scale_percent() -> u32 {
     primary_display_info().dpi_scale_percent
 }
 
+/// Ultra-fast (<0.05ms) Rainmeter `.ini` path resolver with ZERO `PrintWindow` / GDI window enumeration!
+pub fn fast_resolve_skin_ini_path(raw: &str, cfg: &PersistedConfig) -> PathBuf {
+    let direct = PathBuf::from(raw);
+    if direct.is_file() {
+        return direct;
+    }
+
+    let trimmed = raw
+        .trim_start_matches('\\')
+        .trim_start_matches('/')
+        .replace('/', "\\");
+
+    let cached_roots: Vec<PathBuf> = {
+        let mtx = SKIN_ROOTS_CACHE.get_or_init(|| Mutex::new(Vec::new()));
+        let existing = mtx.lock().map(|g| g.clone()).unwrap_or_default();
+        if !existing.is_empty() {
+            existing
+        } else {
+            let custom_skins = if cfg.settings.custom_skins_dir.is_empty() {
+                None
+            } else {
+                Some(cfg.settings.custom_skins_dir.as_str())
+            };
+            let rm = detect_rainmeter_exe(Some(&cfg.settings.custom_rainmeter_exe));
+            let (roots, _) = collect_all_skin_roots(custom_skins, rm.as_deref(), &[]);
+            if let Ok(mut g) = mtx.lock() {
+                *g = roots.clone();
+            }
+            roots
+        }
+    };
+
+    for root in &cached_roots {
+        let cand = root.join(&trimmed);
+        if cand.is_file() {
+            return cand;
+        }
+    }
+    direct
+}
+
 pub fn build_system_info(cfg: &PersistedConfig) -> NativeSystemInfo {
+    build_system_info_ex(cfg, false)
+}
+
+pub fn build_system_info_ex(cfg: &PersistedConfig, force_rescan: bool) -> NativeSystemInfo {
     let displays = query_all_displays();
     let primary = displays[0].clone();
     let (vx, vy, vw, vh) = virtual_desktop_bounds(&displays);
@@ -2035,9 +2322,10 @@ pub fn build_system_info(cfg: &PersistedConfig) -> NativeSystemInfo {
             .or_else(crate::lively::detect_active_lively_wallpaper)
     };
 
-    let wallpapers = scan_wallpapers(
+    let wallpapers = scan_wallpapers_cached(
         we.as_deref(),
         active_wp.as_ref().map(|(p, _)| p.as_path()),
+        force_rescan,
     );
     let lively_wallpapers = crate::lively::scan_lively_wallpapers();
 

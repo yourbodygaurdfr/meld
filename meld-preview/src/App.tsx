@@ -130,7 +130,11 @@ export const App: React.FC = () => {
       hydratedRef.current = true;
     });
 
+    let lastFocusRefresh = Date.now();
     const onWindowFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusRefresh < 25_000) return;
+      lastFocusRefresh = now;
       fetchNativeState().then((data) => {
         if (!data) return;
         if (data.activeThemeId) {
@@ -655,8 +659,13 @@ export const App: React.FC = () => {
   );
 
   const handleCaptureWallpaperFrame = useCallback(
-    async (workshopId: string) => {
-      const capturedPath = await captureNativeWallpaperFrame(workshopId || 'desktop_current', true);
+    async (workshopId: string): Promise<string | null> => {
+      if (!isNative) {
+        appendLog('WALLPAPER', `Captured clean screen preview for "${selectedTheme.name}"`);
+        return null;
+      }
+      const key = workshopId || selectedThemeId || 'desktop_current';
+      const capturedPath = await captureNativeWallpaperFrame(key, true);
       if (capturedPath) {
         setThemes((prev) =>
           prev.map((t) =>
@@ -664,21 +673,38 @@ export const App: React.FC = () => {
               ? {
                   ...t,
                   wallpaperRealMediaPath: capturedPath,
-                  wallpaperMediaType: /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(
-                    t.wallpaperRealMediaPath || ''
-                  )
-                    ? t.wallpaperMediaType
-                    : 'image',
+                  wallpaperMediaType: 'image',
+                  customWallpaperUrl: undefined,
                 }
               : t
           )
         );
+        setNativeSys((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            discoveredWallpapers: prev.discoveredWallpapers.map((wp) =>
+              wp.workshopId === key || wp.id === key
+                ? { ...wp, realMediaPath: capturedPath, mediaType: 'image' }
+                : wp
+            ),
+          };
+        });
         setMediaBust(Date.now());
-        await handleScanPc();
-        appendLog('WALLPAPER', `Captured clean unobstructed live wallpaper (#${workshopId})`);
+        appendLog('WALLPAPER', `Captured clean desktop screen (#${key})`);
+        return capturedPath;
       }
+      appendLog('WALLPAPER', `Screen capture could not access desktop surface`, 'blocked');
+      return null;
     },
-    [handleScanPc, appendLog, selectedThemeId]
+    [isNative, appendLog, selectedThemeId, selectedTheme.name]
+  );
+
+  const handleLogWindhawk = useCallback(
+    (cmd: string, status: 'ok' | 'blocked' = 'ok') => {
+      appendLog('WINDHAWK', cmd, status);
+    },
+    [appendLog]
   );
 
   if (isNative) {
@@ -714,6 +740,7 @@ export const App: React.FC = () => {
           onOverwriteThemeWithSnapshot={handleOverwriteThemeWithSnapshot}
           onLiveSkinAction={handleLiveSkinAction}
           onCaptureRealWallpaperFrame={handleCaptureWallpaperFrame}
+          onLogWindhawk={handleLogWindhawk}
         />
       </div>
     );
@@ -790,6 +817,8 @@ export const App: React.FC = () => {
         onSaveSnapshotAsNewTheme={handleSaveSnapshotAsNewTheme}
         onOverwriteThemeWithSnapshot={handleOverwriteThemeWithSnapshot}
         onLiveSkinAction={handleLiveSkinAction}
+        onCaptureRealWallpaperFrame={handleCaptureWallpaperFrame}
+        onLogWindhawk={handleLogWindhawk}
       />
 
       <NumpadSimulatorDock

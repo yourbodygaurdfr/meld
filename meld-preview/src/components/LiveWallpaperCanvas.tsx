@@ -20,7 +20,7 @@ interface Particle {
   phase: number;
 }
 
-export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
+const LiveWallpaperCanvasInner: React.FC<LiveWallpaperCanvasProps> = ({
   sceneId,
   speed = 1.0,
   customImageUrl,
@@ -531,6 +531,7 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
         key={activeImageUrl}
         src={activeImageUrl}
         alt=""
+        decoding="async"
         onError={() => {
           if (usingPrimary) {
             setPrimaryImgFailed(true);
@@ -545,3 +546,5 @@ export const LiveWallpaperCanvas: React.FC<LiveWallpaperCanvasProps> = ({
 
   return <canvas ref={canvasRef} className="meld-stage-morph absolute inset-0 w-full h-full block" />;
 };
+
+export const LiveWallpaperCanvas = React.memo(LiveWallpaperCanvasInner);

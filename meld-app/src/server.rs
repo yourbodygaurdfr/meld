@@ -6,8 +6,9 @@ use crate::hook::sync_hook_from_config;
 use crate::models::{FeatureSettings, PersistedConfig, ThemePreset};
 use crate::osd::show_theme_osd;
 use crate::scanner::{
-    build_system_info, capture_active_desktop_snapshot, capture_clean_wallpaper_frame,
-    capture_live_rainmeter_skins, detect_rainmeter_exe,
+    build_system_info, build_system_info_ex, capture_active_desktop_snapshot,
+    capture_clean_wallpaper_frame, capture_live_rainmeter_skins, detect_rainmeter_exe,
+    ensure_single_wallpaper_media, fast_resolve_skin_ini_path,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -101,6 +102,21 @@ struct ApplyWallpaperPropsPayload {
     monitor: i32,
     #[serde(default)]
     properties: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WindhawkTogglePayload {
+    mod_id: String,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WindhawkSaveSettingsPayload {
+    mod_id: String,
+    #[serde(default)]
+    entries: Vec<crate::windhawk::WindhawkSaveEntry>,
 }
 
 pub fn start_ui_server(
@@ -246,7 +262,7 @@ fn stream_local_media_file(mut stream: TcpStream, file_path: &str, range_header:
                 let mut chunk = vec![0u8; len];
                 if file.read_exact(&mut chunk).is_ok() {
                     let hdr = format!(
-                        "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nCache-Control: public, max-age=86400\r\nConnection: close\r\n\r\n",
                         ct, start, end, total_len, len
                     );
                     let _ = stream.write_all(hdr.as_bytes());
@@ -258,8 +274,9 @@ fn stream_local_media_file(mut stream: TcpStream, file_path: &str, range_header:
     }
 
     // Stream complete file in 128 KB chunks without any 32 MB truncation cap!
+    // Cache-Control allows WebView2 to keep decoded thumbnails & wallpapers in memory across tab switches!
     let hdr = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nCache-Control: public, max-age=86400\r\nConnection: close\r\n\r\n",
         ct, total_len
     );
     if stream.write_all(hdr.as_bytes()).is_err() {
@@ -555,7 +572,7 @@ fn handle_http_conn(
         }
         ("POST", "/api/scan") => {
             let cfg = shared_cfg.lock().unwrap().clone();
-            let sys = build_system_info(&cfg);
+            let sys = build_system_info_ex(&cfg, true);
             let out = serde_json::to_vec(&sys).unwrap_or_default();
             send_resp(stream, "200 OK", "application/json", false, &out);
         }
@@ -854,6 +871,110 @@ fn handle_http_conn(
             let out = serde_json::to_vec(&json!({ "ok": ok })).unwrap_or_default();
             send_resp(stream, "200 OK", "application/json", false, &out);
         }
+        ("GET", "/api/ensure-wallpaper-media") => {
+            let mut pj_path = String::new();
+            for kv in query.split('&') {
+                if let Some((k, v)) = kv.split_once('=') {
+                    if k == "path" {
+                        pj_path = percent_decode(v);
+                    }
+                }
+            }
+            let unpacked = ensure_single_wallpaper_media(&pj_path);
+            let out = match unpacked {
+                Some((mtype, mpath)) => serde_json::to_vec(&json!({
+                    "ok": true,
+                    "mediaType": mtype,
+                    "realMediaPath": mpath,
+                }))
+                .unwrap_or_default(),
+                None => serde_json::to_vec(&json!({
+                    "ok": false,
+                    "mediaType": null,
+                    "realMediaPath": null,
+                }))
+                .unwrap_or_default(),
+            };
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("GET", "/api/windhawk/mods") => {
+            let custom_wh = shared_cfg
+                .lock()
+                .map(|c| c.settings.custom_windhawk_exe.clone())
+                .unwrap_or_default();
+            let status = crate::windhawk::get_windhawk_status(&custom_wh);
+            let out = serde_json::to_vec(&status).unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("POST", "/api/windhawk/toggle") => {
+            let custom_wh = shared_cfg
+                .lock()
+                .map(|c| c.settings.custom_windhawk_exe.clone())
+                .unwrap_or_default();
+            let mut ok = false;
+            let mut err_msg: Option<String> = None;
+            if let Ok(req) = serde_json::from_slice::<WindhawkTogglePayload>(&body) {
+                match crate::windhawk::set_windhawk_mod_enabled(
+                    &custom_wh,
+                    &req.mod_id,
+                    req.enabled,
+                ) {
+                    Ok(()) => ok = true,
+                    Err(e) => err_msg = Some(e),
+                }
+            } else {
+                err_msg = Some("Malformed request body.".to_string());
+            }
+            let status = crate::windhawk::get_windhawk_status(&custom_wh);
+            let out = serde_json::to_vec(&json!({
+                "ok": ok,
+                "error": err_msg,
+                "status": status,
+            }))
+            .unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("POST", "/api/windhawk/save-settings") => {
+            let custom_wh = shared_cfg
+                .lock()
+                .map(|c| c.settings.custom_windhawk_exe.clone())
+                .unwrap_or_default();
+            let mut ok = false;
+            let mut err_msg: Option<String> = None;
+            if let Ok(req) = serde_json::from_slice::<WindhawkSaveSettingsPayload>(&body) {
+                match crate::windhawk::save_windhawk_mod_settings(
+                    &custom_wh,
+                    &req.mod_id,
+                    &req.entries,
+                ) {
+                    Ok(()) => ok = true,
+                    Err(e) => err_msg = Some(e),
+                }
+            } else {
+                err_msg = Some("Malformed settings payload.".to_string());
+            }
+            let status = crate::windhawk::get_windhawk_status(&custom_wh);
+            let out = serde_json::to_vec(&json!({
+                "ok": ok,
+                "error": err_msg,
+                "status": status,
+            }))
+            .unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
+        ("POST", "/api/windhawk/open-app") => {
+            let custom_wh = shared_cfg
+                .lock()
+                .map(|c| c.settings.custom_windhawk_exe.clone())
+                .unwrap_or_default();
+            let res = crate::windhawk::launch_windhawk_app(&custom_wh);
+            let out = serde_json::to_vec(&json!({
+                "ok": res.is_ok(),
+                "error": res.err(),
+            }))
+            .unwrap_or_default();
+            send_resp(stream, "200 OK", "application/json", false, &out);
+        }
         ("GET", "/api/thumb") | ("GET", "/api/media") => {
             let mut file_path = String::new();
             for kv in query.split('&') {
@@ -884,29 +1005,7 @@ fn resolve_skin_ini_path(
         return trimmed.to_string();
     }
     let cfg = shared_cfg.lock().unwrap().clone();
-    let custom_skins = if cfg.settings.custom_skins_dir.is_empty() {
-        None
-    } else {
-        Some(cfg.settings.custom_skins_dir.as_str())
-    };
-    let rm_exe = detect_rainmeter_exe(Some(&cfg.settings.custom_rainmeter_exe));
-    let (primary_dir, all_dirs, skins) = capture_live_rainmeter_skins(custom_skins, rm_exe.as_deref());
-    let norm_rel = trimmed.replace('/', "\\").to_ascii_lowercase();
-    for sk in &skins {
-        let sk_lower = sk.full_ini_path.replace('/', "\\").to_ascii_lowercase();
-        if sk_lower.ends_with(&norm_rel) {
-            return sk.full_ini_path.clone();
-        }
-    }
-    let direct = primary_dir.join(trimmed);
-    if direct.is_file() {
-        return direct.to_string_lossy().to_string();
-    }
-    for d in all_dirs {
-        let cand = std::path::Path::new(&d).join(trimmed);
-        if cand.is_file() {
-            return cand.to_string_lossy().to_string();
-        }
-    }
-    trimmed.to_string()
+    fast_resolve_skin_ini_path(trimmed, &cfg)
+        .to_string_lossy()
+        .to_string()
 }

@@ -9,6 +9,8 @@ import {
   UpdateStatus,
   WallpaperPropertyDef,
   WeyvCapturedLayout,
+  WindhawkSaveEntry,
+  WindhawkStatusResponse,
 } from './types';
 
 export function isRunningInNativeExe(): boolean {
@@ -298,32 +300,75 @@ export function getNativeSkinPreviewUrl(iniPath?: string, bust?: number): string
   return `/api/skin-preview?ini=${encodeURIComponent(iniPath)}${suffix}`;
 }
 
+const skinBlueprintCache = new Map<
+  string,
+  {
+    resolvedIniPath: string;
+    livePngPath?: string | null;
+    blueprint?: SkinVisualBlueprint | null;
+  }
+>();
+
+const wallpaperPropsCache = new Map<string, WallpaperPropertyDef[]>();
+
+export function clearNativeRenderCaches(): void {
+  skinBlueprintCache.clear();
+  wallpaperPropsCache.clear();
+}
+
 export async function fetchNativeSkinBlueprint(iniPath: string): Promise<{
   resolvedIniPath: string;
   livePngPath?: string | null;
   blueprint?: SkinVisualBlueprint | null;
 } | null> {
   if (!iniPath || !isRunningInNativeExe()) return null;
+  const cached = skinBlueprintCache.get(iniPath);
+  if (cached) return cached;
   try {
     const res = await fetch(`/api/skin-blueprint?ini=${encodeURIComponent(iniPath)}`);
     if (!res.ok) return null;
-    return await res.json();
+    const parsed = await res.json();
+    skinBlueprintCache.set(iniPath, parsed);
+    return parsed;
   } catch {
     return null;
   }
 }
 
 export async function fetchNativeWallpaperProperties(
-  projectPath: string
+  projectPath: string,
+  forceRefresh = false
 ): Promise<WallpaperPropertyDef[]> {
   if (!projectPath || !isRunningInNativeExe()) return [];
+  if (!forceRefresh && wallpaperPropsCache.has(projectPath)) {
+    return wallpaperPropsCache.get(projectPath)!;
+  }
   try {
     const res = await fetch(`/api/wallpaper-properties?path=${encodeURIComponent(projectPath)}`);
     if (!res.ok) return [];
     const data = await res.json();
-    return data.properties ?? [];
+    const list: WallpaperPropertyDef[] = data.properties ?? [];
+    wallpaperPropsCache.set(projectPath, list);
+    return list;
   } catch {
     return [];
+  }
+}
+
+export async function ensureNativeWallpaperMedia(projectPath: string): Promise<{
+  ok: boolean;
+  mediaType?: string | null;
+  realMediaPath?: string | null;
+} | null> {
+  if (!projectPath || !isRunningInNativeExe()) return null;
+  try {
+    const res = await fetch(
+      `/api/ensure-wallpaper-media?path=${encodeURIComponent(projectPath)}`
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
   }
 }
 
@@ -380,6 +425,73 @@ export async function triggerNativeScreensaverPreview(): Promise<boolean> {
   if (!isRunningInNativeExe()) return false;
   try {
     const res = await fetch('/api/preview-screensaver', { method: 'POST' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return Boolean(data.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchNativeWindhawkStatus(): Promise<WindhawkStatusResponse | null> {
+  if (!isRunningInNativeExe()) return null;
+  try {
+    const res = await fetch('/api/windhawk/mods');
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function toggleNativeWindhawkMod(
+  modId: string,
+  enabled: boolean
+): Promise<{
+  ok: boolean;
+  error?: string | null;
+  status?: WindhawkStatusResponse;
+} | null> {
+  if (!isRunningInNativeExe()) return null;
+  try {
+    const res = await fetch('/api/windhawk/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modId, enabled }),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function saveNativeWindhawkModSettings(
+  modId: string,
+  entries: WindhawkSaveEntry[]
+): Promise<{
+  ok: boolean;
+  error?: string | null;
+  status?: WindhawkStatusResponse;
+} | null> {
+  if (!isRunningInNativeExe()) return null;
+  try {
+    const res = await fetch('/api/windhawk/save-settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modId, entries }),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function openNativeWindhawkApp(): Promise<boolean> {
+  if (!isRunningInNativeExe()) return false;
+  try {
+    const res = await fetch('/api/windhawk/open-app', { method: 'POST' });
     if (!res.ok) return false;
     const data = await res.json();
     return Boolean(data.ok);

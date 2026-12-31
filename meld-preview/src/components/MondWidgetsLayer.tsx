@@ -62,7 +62,14 @@ export function resolveSkinBoundingBox(
   if (intrinsic && intrinsic.w >= 8 && intrinsic.h >= 8) {
     return { w: intrinsic.w, h: intrinsic.h };
   }
-  if (liveSkin && liveSkin.active && liveSkin.windowW >= 16 && liveSkin.windowH >= 12) {
+  if (
+    liveSkin &&
+    liveSkin.active &&
+    typeof liveSkin.windowW === 'number' &&
+    liveSkin.windowW >= 16 &&
+    typeof liveSkin.windowH === 'number' &&
+    liveSkin.windowH >= 12
+  ) {
     return { w: liveSkin.windowW, h: liveSkin.windowH };
   }
   if (cfg.skinW && cfg.skinW >= 24 && cfg.skinH && cfg.skinH >= 16) {

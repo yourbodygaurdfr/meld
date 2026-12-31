@@ -12,7 +12,6 @@ import {
   Feather,
   Focus,
   Gamepad2,
-  Layers,
   Mail,
   Monitor,
   PanelsTopLeft,
@@ -31,6 +30,7 @@ import {
   type WeyvColorModeDemo,
 } from '../data/showcase';
 import { AppMark, DiscordMark, InstagramMark, YouTubeMark } from './Marks';
+import { StudioLivePreview } from './StudioLivePreview';
 import {
   cssVar,
   RainmeterClock,
@@ -201,53 +201,16 @@ export function FeaturesSection({ deck }: { deck: DeckState }) {
   );
 }
 
-export function StudioShowcaseSection({ site }: { site: ShowcaseData }) {
-  const [activeTab, setActiveTab] = useState(site.studioShots[0].id);
-  const current = site.studioShots.find((s) => s.id === activeTab) || site.studioShots[0];
-
+export function StudioShowcaseSection({ deck }: { deck: DeckState }) {
   return (
     <section id="studio" className="content-section container-width" aria-labelledby="studio-title">
-      <div className="eyebrow">Native Windows 11 Studio</div>
+      <div className="eyebrow">Interactive Meld v1.8.0 Studio</div>
       <h2 id="studio-title">Configure visually. Run at 3 MB.</h2>
       <p className="section-sub">
-        Open Meld Studio from the System Tray whenever you want to tweak themes, drag Weyv Lyrics on a 16:9 canvas, or rebind Spotify keys — then close the window to unload WebView2 completely.
+        Try the live Meld v1.8.0 Studio directly below — switch between <strong>Themes</strong> and the new <strong>Windhawk</strong> workspace, click any Windhawk module to open its compact settings popup, snap clean frames with <strong>Capture Screen</strong>, or toggle apps in <strong>Integrations</strong>.
       </p>
 
-      <div className="studio-tabs flex flex-wrap" role="tablist" aria-label="Meld Studio views">
-        {site.studioShots.map((shot) => (
-          <button
-            key={shot.id}
-            role="tab"
-            aria-selected={shot.id === current.id}
-            className={`studio-tab${shot.id === current.id ? ' is-active' : ''}`}
-            onClick={() => setActiveTab(shot.id)}
-          >
-            <Layers size={15} />
-            <span>{shot.tab}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="studio-frame surface">
-        <div className="studio-stage">
-          <img
-            key={current.id}
-            src={current.src}
-            alt={current.title}
-            style={{ width: `min(100%, ${current.naturalWidth}px)` }}
-            loading="lazy"
-          />
-        </div>
-        <div className="studio-caption flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="studio-badge">{current.badge}</span>
-              <strong>{current.title}</strong>
-            </div>
-            <p>{current.caption}</p>
-          </div>
-        </div>
-      </div>
+      <StudioLivePreview deck={deck} />
     </section>
   );
 }
@@ -395,6 +358,45 @@ function IntegrationStage({
       <WallpaperLayer theme={theme} />
       <div className="screen-vignette" />
 
+      {current === 'windhawk' && (
+        <div className="mixer example-overlay glass-ui" style={{ width: 'min(88%, 420px)' }}>
+          <div className="flex items-center justify-between mb-2">
+            <strong className="inline-flex items-center gap-2">
+              <span className="w-4 h-4 inline-flex">
+                <AppMark id="windhawk" colorful />
+              </span>
+              Windhawk Module Studio
+            </strong>
+            <span className="mini-kbd" style={{ color: '#fb923c', borderColor: '#fb923c55' }}>
+              5 / 6 Enabled
+            </span>
+          </div>
+          <div className="space-y-1.5 text-[12px]">
+            {[
+              { name: 'Windows 11 Taskbar Styler', sub: 'Theme: DockLike · 14px radius', on: true },
+              { name: 'Windows 11 Start Menu Styler', sub: 'NoRecommendedSection · Acrylic', on: true },
+              { name: 'Taskbar Clock Customization', sub: 'hh:mm:ss tt · Tabular Mono', on: true },
+            ].map((m) => (
+              <div
+                key={m.name}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.06] border border-white/12"
+              >
+                <div className="min-w-0 text-left">
+                  <div className="font-semibold text-white truncate">{m.name}</div>
+                  <div className="text-[10.5px] text-white/60 truncate">{m.sub}</div>
+                </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-orange-400/25 text-orange-200 border border-orange-400/35 shrink-0">
+                  {m.on ? 'Active · Settings' : 'Off'}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="mixer-hint mt-2">
+            Click any downloaded module in Meld’s <strong>Windhawk</strong> tab to edit its settings live.
+          </div>
+        </div>
+      )}
+
       {current === 'wallpaper' && (
         <>
           <div className="scene-caption">
@@ -474,7 +476,7 @@ export function IntegrationsSection({
   return (
     <section id="integrations" className="content-section container-width" aria-labelledby="integrations-title">
       <div className="eyebrow">Integrations</div>
-      <h2 id="integrations-title">Six apps. One keypress.</h2>
+      <h2 id="integrations-title">Seven apps. One keypress.</h2>
 
       <div className="integration-layout grid">
         <div className="app-choices" aria-label="Select an integration">

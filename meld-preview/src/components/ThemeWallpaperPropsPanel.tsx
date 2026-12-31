@@ -24,7 +24,7 @@ interface ThemeWallpaperPropsPanelProps {
   provider: WallpaperProvider;
   theme: ThemePreset;
   uiAccent: string;
-  displays?: DisplayMonitorInfo[];
+  displays?: DisplayMonitorInfo[] | null;
   isActiveWallpaperOnDesktop?: boolean;
   onUpdateTheme: (id: string, updater: (prev: ThemePreset) => ThemePreset) => void;
 }
@@ -75,7 +75,7 @@ const DEMO_PROPERTIES: WallpaperPropertyDef[] = [
   },
 ];
 
-export const ThemeWallpaperPropsPanel: React.FC<ThemeWallpaperPropsPanelProps> = ({
+const ThemeWallpaperPropsPanelInner: React.FC<ThemeWallpaperPropsPanelProps> = ({
   isNativeApp,
   provider,
   theme,
@@ -454,3 +454,5 @@ export const ThemeWallpaperPropsPanel: React.FC<ThemeWallpaperPropsPanelProps> =
     </div>
   );
 };
+
+export const ThemeWallpaperPropsPanel = React.memo(ThemeWallpaperPropsPanelInner);

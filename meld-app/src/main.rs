@@ -17,6 +17,7 @@ mod wallpaper_color;
 mod wallpaper_props;
 mod webview;
 mod weyv_sync;
+mod windhawk;
 mod zen_sync;
 
 pub const DAEMON_WINDOW_CLASS: &str = "MeldBackgroundDaemonV13";

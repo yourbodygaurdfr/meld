@@ -14,6 +14,7 @@ import {
   ArrowUpCircle,
   ExternalLink,
   Sliders,
+  Blocks,
 } from 'lucide-react';
 import { FeatureSettings, UpdateStatus, WallpaperProvider } from '../types';
 import { WallpaperGlobalSettingsTab } from './WallpaperGlobalSettingsTab';
@@ -114,12 +115,133 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenUpdatePrompt,
   onClose,
 }) => {
-  const [settingsTab, setSettingsTab] = useState<'general' | 'wallpaper_global'>('general');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'integrations' | 'wallpaper_global'>(
+    'general'
+  );
 
   if (!open) return null;
 
   const activeProvider: WallpaperProvider =
     settings.wallpaperProvider === 'lively' ? 'lively' : 'wallpaper_engine';
+
+  const compactIntegrations = [
+    {
+      id: 'wallpaper_engine',
+      name: 'Wallpaper Engine',
+      checked: settings.enableWallpaperSwitch && activeProvider === 'wallpaper_engine',
+      onToggle: (next: boolean) =>
+        onUpdateSettings((p) => ({
+          ...p,
+          wallpaperProvider: next ? 'wallpaper_engine' : p.wallpaperProvider,
+          enableWallpaperSwitch: next ? true : activeProvider === 'wallpaper_engine' ? false : p.enableWallpaperSwitch,
+        })),
+      logo: (
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <circle cx="12" cy="12" r="8.5" stroke="#38BDF8" strokeWidth="1.8" strokeDasharray="3 2" />
+          <circle cx="12" cy="12" r="4.2" stroke="#7DD3FC" strokeWidth="1.8" />
+          <circle cx="12" cy="12" r="1.6" fill="#E0F2FE" />
+        </svg>
+      ),
+    },
+    {
+      id: 'lively',
+      name: 'Lively Wallpaper',
+      checked: settings.enableWallpaperSwitch && activeProvider === 'lively',
+      onToggle: (next: boolean) =>
+        onUpdateSettings((p) => ({
+          ...p,
+          wallpaperProvider: next ? 'lively' : p.wallpaperProvider,
+          enableWallpaperSwitch: next ? true : activeProvider === 'lively' ? false : p.enableWallpaperSwitch,
+        })),
+      logo: (
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <rect x="3" y="4.5" width="18" height="15" rx="4" stroke="#A78BFA" strokeWidth="1.8" />
+          <path d="M10 9.2L15.2 12L10 14.8V9.2Z" fill="#C4B5FD" />
+        </svg>
+      ),
+    },
+    {
+      id: 'rainmeter',
+      name: 'Rainmeter',
+      checked: settings.enableRainmeterSwitch,
+      onToggle: (next: boolean) =>
+        onUpdateSettings((p) => ({ ...p, enableRainmeterSwitch: next })),
+      logo: (
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path
+            d="M12 3.2C12 3.2 6 10.2 6 14.5C6 17.8 8.7 20.5 12 20.5C15.3 20.5 18 17.8 18 14.5C18 10.2 12 3.2 12 3.2Z"
+            stroke="#60A5FA"
+            strokeWidth="1.8"
+            fill="rgba(96,165,250,0.18)"
+          />
+        </svg>
+      ),
+    },
+    {
+      id: 'weyv',
+      name: 'Weyv Desktop Lyrics',
+      checked: settings.enableWeyvSync !== false,
+      onToggle: (next: boolean) =>
+        onUpdateSettings((p) => ({ ...p, enableWeyvSync: next })),
+      logo: (
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path
+            d="M4 13V11M8 16V8M12 18.5V5.5M16 15.5V8.5M20 13V11"
+            stroke="#F472B6"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+      ),
+    },
+    {
+      id: 'spotify',
+      name: 'Spotify',
+      checked: settings.enableSpotifyNumpad !== false,
+      onToggle: (next: boolean) =>
+        onUpdateSettings((p) => ({ ...p, enableSpotifyNumpad: next })),
+      logo: (
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <circle cx="12" cy="12" r="9" fill="rgba(30,215,96,0.16)" stroke="#1ED760" strokeWidth="1.7" />
+          <path d="M7.6 10.1C10.7 9.2 14.1 9.4 16.7 10.9" stroke="#1ED760" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M8.3 12.8C10.8 12.1 13.5 12.3 15.6 13.5" stroke="#1ED760" strokeWidth="1.5" strokeLinecap="round" />
+          <path d="M9 15.3C11 14.8 13.1 15 14.7 15.9" stroke="#1ED760" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      ),
+    },
+    {
+      id: 'zen',
+      name: 'Zen Browser',
+      checked: settings.enableZenSync !== false,
+      onToggle: (next: boolean) =>
+        onUpdateSettings((p) => ({ ...p, enableZenSync: next })),
+      logo: (
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <circle cx="12" cy="12" r="8.5" stroke="#FBBF24" strokeWidth="1.7" />
+          <circle cx="12" cy="12" r="4.6" stroke="#FDE68A" strokeWidth="1.5" />
+          <circle cx="12" cy="12" r="1.5" fill="#FEF3C7" />
+        </svg>
+      ),
+    },
+    {
+      id: 'windhawk',
+      name: 'Windhawk',
+      checked: settings.enableWindhawkIntegration !== false,
+      onToggle: (next: boolean) =>
+        onUpdateSettings((p) => ({ ...p, enableWindhawkIntegration: next })),
+      logo: (
+        <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none">
+          <path
+            d="M4.5 16.5C7.5 15.8 10.2 13.8 12.2 10.5C13.8 7.8 16.3 5.7 19.8 5C18.4 8.6 16.5 11.4 13.8 13.4C16.1 13.3 17.8 12.7 19.2 11.8C17.4 15.2 14.2 17.6 9.8 18.4L4.5 16.5Z"
+            stroke="#F97316"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+            fill="rgba(249,115,22,0.18)"
+          />
+        </svg>
+      ),
+    },
+  ];
 
   return (
     <div
@@ -164,45 +286,98 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
 
-          {/* Dedicated Settings Tabs: Meld & Deck vs Global Wallpaper Settings */}
-          <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] w-fit">
+          {/* Dedicated Settings Tabs: Meld & Deck | Integrations | Wallpaper Global */}
+          <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-white/[0.04] border border-white/[0.08] w-fit">
             <button
               type="button"
               onClick={() => setSettingsTab('general')}
               className={`px-3.5 py-1.5 rounded-xl text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer meld-press ${
-                settingsTab === 'general' ? 'text-[#0c0f0d] shadow-sm' : 'text-white/70 hover:text-white'
+                settingsTab === 'general'
+                  ? 'meld-tab-pill-active text-[#0c0f0d] shadow-sm'
+                  : 'text-white/70 hover:text-white'
               }`}
               style={settingsTab === 'general' ? { backgroundColor: accentHex } : undefined}
             >
               <Settings className="w-3.5 h-3.5" />
-              <span>Meld &amp; Deck Settings</span>
+              <span>Meld &amp; Deck</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsTab('integrations')}
+              className={`px-3.5 py-1.5 rounded-xl text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer meld-press ${
+                settingsTab === 'integrations'
+                  ? 'meld-tab-pill-active text-[#0c0f0d] shadow-sm'
+                  : 'text-white/70 hover:text-white'
+              }`}
+              style={settingsTab === 'integrations' ? { backgroundColor: accentHex } : undefined}
+            >
+              <Blocks className="w-3.5 h-3.5" />
+              <span>Integrations</span>
             </button>
             <button
               type="button"
               onClick={() => setSettingsTab('wallpaper_global')}
               className={`px-3.5 py-1.5 rounded-xl text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer meld-press ${
                 settingsTab === 'wallpaper_global'
-                  ? 'text-[#0c0f0d] shadow-sm'
+                  ? 'meld-tab-pill-active text-[#0c0f0d] shadow-sm'
                   : 'text-white/70 hover:text-white'
               }`}
               style={settingsTab === 'wallpaper_global' ? { backgroundColor: accentHex } : undefined}
             >
               <Sliders className="w-3.5 h-3.5" />
-              <span>Wallpaper Global Settings</span>
+              <span>Wallpaper Global</span>
             </button>
           </div>
         </div>
 
         {/* Scrollable Body */}
         <div className="p-5 overflow-y-auto space-y-5">
-          {settingsTab === 'wallpaper_global' ? (
-            <WallpaperGlobalSettingsTab
-              isNativeApp={isNativeApp}
-              provider={activeProvider}
-              accentHex={accentHex}
-            />
+          {settingsTab === 'integrations' ? (
+            <div key="integrations" className="meld-tab-panel space-y-2">
+              {compactIntegrations.map((app) => (
+                <div
+                  key={app.id}
+                  className="meld-card-hover flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07] hover:border-white/[0.14]"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-7 h-7 rounded-lg bg-black/35 border border-white/[0.08] flex items-center justify-center shrink-0">
+                      {app.logo}
+                    </div>
+                    <span className="text-[12.5px] font-semibold text-white truncate">
+                      {app.name}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={app.checked}
+                    aria-label={`Toggle ${app.name}`}
+                    onClick={() => app.onToggle(!app.checked)}
+                    className="meld-press w-10 h-5.5 rounded-full relative transition-colors shrink-0 cursor-pointer border border-white/10"
+                    style={{
+                      backgroundColor: app.checked ? accentHex : 'rgba(255,255,255,0.12)',
+                    }}
+                  >
+                    <span
+                      className={`meld-switch-thumb absolute top-[2px] w-4 h-4 rounded-full shadow ${
+                        app.checked ? 'left-[21px] bg-[#0c0f0d]' : 'left-[2px] bg-white/80'
+                      }`}
+                    />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : settingsTab === 'wallpaper_global' ? (
+            <div key="wallpaper_global" className="meld-tab-panel">
+              <WallpaperGlobalSettingsTab
+                isNativeApp={isNativeApp}
+                provider={activeProvider}
+                accentHex={accentHex}
+              />
+            </div>
           ) : (
-            <div className="space-y-5 meld-tab-panel">
+            <div key="general" className="space-y-5 meld-tab-panel">
               {/* Section 0: Mutually Exclusive Wallpaper Engine vs Lively Wallpaper Selector */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -739,6 +914,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     placeholder={detectedWeyvExe || 'Auto-detected Weyv.exe'}
                     onChange={(e) =>
                       onUpdateSettings((p) => ({ ...p, customWeyvExe: e.target.value }))
+                    }
+                    className="w-full h-8 px-3 rounded-xl bg-black/35 border border-white/[0.09] text-[11px] font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-white/25"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[10.5px] font-mono text-white/55 mb-1">
+                    Windhawk Executable (Optional — Standard &amp; Portable Auto-Detected)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.customWindhawkExe || ''}
+                    placeholder="Auto-detected C:\Program Files\Windhawk\windhawk.exe"
+                    onChange={(e) =>
+                      onUpdateSettings((p) => ({ ...p, customWindhawkExe: e.target.value }))
                     }
                     className="w-full h-8 px-3 rounded-xl bg-black/35 border border-white/[0.09] text-[11px] font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-white/25"
                   />

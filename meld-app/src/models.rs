@@ -167,6 +167,9 @@ pub struct FeatureSettings {
     /// Optional tag skipped by the user (e.g. `"v1.7.1"`) so auto-check only prompts again when an even newer version ships
     #[serde(default)]
     pub skipped_update_version: String,
+    /// ON BY DEFAULT: Enable Meld's Windhawk module manager & top-level Windhawk tab
+    #[serde(default = "default_true")]
+    pub enable_windhawk_integration: bool,
     /// Optional user overrides for executables & Rainmeter Skins directory
     #[serde(default)]
     pub custom_wallpaper_exe: String,
@@ -176,6 +179,8 @@ pub struct FeatureSettings {
     pub custom_rainmeter_exe: String,
     #[serde(default)]
     pub custom_weyv_exe: String,
+    #[serde(default)]
+    pub custom_windhawk_exe: String,
     #[serde(default)]
     pub custom_skins_dir: String,
     #[serde(default)]
@@ -216,10 +221,12 @@ impl Default for FeatureSettings {
             launch_at_startup: true,
             enable_auto_update_check: true,
             skipped_update_version: String::new(),
+            enable_windhawk_integration: true,
             custom_wallpaper_exe: String::new(),
             custom_lively_exe: String::new(),
             custom_rainmeter_exe: String::new(),
             custom_weyv_exe: String::new(),
+            custom_windhawk_exe: String::new(),
             custom_skins_dir: String::new(),
             custom_lockscreen_image: String::new(),
         }

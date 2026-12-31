@@ -145,6 +145,15 @@ export function AppMark({ id, colorful = false }: { id: ShowcaseApp['id']; color
           <circle cx="18" cy="18" r="1.2" fill="currentColor" strokeWidth="0" />
         </g>
       )}
+      {id === 'windhawk' && (
+        <path
+          d="M5.4 25.2C10.4 24.1 14.8 20.9 17.9 15.6C20.5 11.3 24.4 7.9 30 6.8C27.8 12.6 24.7 17.1 20.4 20.3C24.1 20.1 26.8 19.2 29.1 17.7C26.2 23.1 21.1 27 14 28.2L5.4 25.2Z"
+          stroke={colorful ? '#fb923c' : 'currentColor'}
+          strokeWidth="2.35"
+          strokeLinejoin="round"
+          fill={colorful ? 'rgba(251, 146, 60, 0.22)' : 'none'}
+        />
+      )}
     </svg>
   );
 }

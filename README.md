@@ -1,11 +1,11 @@
 # Meld
 
-> **Ultra-lightweight Windows 11 Desktop Theme Deck & Media Orchestrator** — switch **Wallpaper Engine** or **Lively Wallpaper** scenes (+ per-wallpaper properties), **all Rainmeter widgets**, **Weyv Desktop Lyrics**, and **Zen Browser** themes instantaneously from your Numpad inside a single **`~1.3 MB`** standalone `.exe` (`~3 MB` idle RAM · `0.00%` idle CPU).
+> **Ultra-lightweight Windows 11 Desktop Theme Deck, Windhawk Module Studio & Media Orchestrator** — switch **Wallpaper Engine** or **Lively Wallpaper** scenes (+ per-wallpaper properties), **all Rainmeter widgets**, **Weyv Desktop Lyrics**, **Zen Browser** themes, and manage **Windhawk modules & settings** inside a single **`~1.4 MB`** standalone `.exe` (`~3 MB` idle RAM · `0.00%` idle CPU).
 
-[![Version](https://img.shields.io/badge/version-v1.7.0-10b981?style=flat-square)](https://github.com/yourbodygaurdfr/meld/releases/latest)
+[![Version](https://img.shields.io/badge/version-v1.8.0-10b981?style=flat-square)](https://github.com/yourbodygaurdfr/meld/releases/latest)
 [![Website](https://img.shields.io/badge/website-live-38bdf8?style=flat-square)](https://yourbodygaurdfr.github.io/meld/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0ea5e9?style=flat-square)](#)
-[![Binary Size](https://img.shields.io/badge/binary-~1.3%20MB%20standalone-a855f7?style=flat-square)](#)
+[![Binary Size](https://img.shields.io/badge/binary-~1.4%20MB%20standalone-a855f7?style=flat-square)](#)
 [![Idle CPU](https://img.shields.io/badge/idle%20CPU-0.00%25-22c55e?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square)](LICENSE)
 
@@ -141,7 +141,7 @@ Targets **`Spotify.exe` directly** via WinRT `GlobalSystemMediaTransportControls
 
 ### Windows (PowerShell)
 ```powershell
-git clone https://github.com/yourbodygaurdfr/meld.git
+git clone https://github.com/<your-username>/meld.git
 cd meld
 .\scripts\build.ps1
 # Output: .\release\Meld.exe
@@ -152,7 +152,7 @@ cd meld
 sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
 rustup target add x86_64-pc-windows-gnu
 
-git clone https://github.com/yourbodygaurdfr/meld.git
+git clone https://github.com/<your-username>/meld.git
 cd meld
 bash scripts/build.sh
 # Output: ./release/Meld.exe

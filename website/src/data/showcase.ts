@@ -4,7 +4,7 @@ export const GITHUB_REPO_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases/latest`;
 export const GITHUB_LATEST_EXE_URL = `${GITHUB_REPO_URL}/releases/latest/download/Meld.exe`;
 export const GITHUB_LATEST_API_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
-export const DEFAULT_VERSION_TAG = 'v1.7.0';
+export const DEFAULT_VERSION_TAG = 'v1.8.0';
 
 export const CREATOR_CONTACT = {
   instagrams: [
@@ -44,7 +44,7 @@ export interface ShowcaseTheme {
 }
 
 export interface ShowcaseApp {
-  id: 'wallpaper' | 'lively' | 'rainmeter' | 'weyv' | 'spotify' | 'zen';
+  id: 'windhawk' | 'wallpaper' | 'lively' | 'rainmeter' | 'weyv' | 'spotify' | 'zen';
   name: string;
   short_name: string;
   color: string;
@@ -90,40 +90,54 @@ export interface ShowcaseData {
 }
 
 export const SHOWCASE_DATA: ShowcaseData = {
-  category: 'Desktop Theme Deck',
-  platform: 'Windows 11 · v1.7.0',
+  category: 'Desktop Theme Deck & Windhawk Studio',
+  platform: 'Windows 11 · v1.8.0',
   default_key: 5,
   headline: 'Your desktop,',
   highlight: 'one key away.',
   intro:
-    'Turn your numpad into a fluid, desktop-scoped Stream\u00a0Deck. Switch Wallpaper Engine or Lively Wallpaper scenes (+ per-wallpaper properties), all Rainmeter widgets, Weyv Desktop Lyrics, Spotify\u00a0playback, and Zen Browser accents in a single keystroke.',
+    'Turn your numpad into a bouncy, zero-lag Stream\u00a0Deck. Switch Wallpaper Engine or Lively Wallpaper scenes, all Rainmeter widgets, Weyv Desktop Lyrics, Spotify\u00a0playback, and Zen Browser accents — plus toggle and configure your downloaded Windhawk modules directly inside Meld.',
   metrics: [
-    { icon: 'box', label: 'Standalone .exe', value: '~1.3 MB' },
+    { icon: 'box', label: 'Standalone .exe', value: '~1.4 MB' },
     { icon: 'memory', label: 'Idle RAM', value: '~3 MB' },
     { icon: 'cpu', label: 'Idle CPU', value: '0.00%' },
   ],
   apps: [
     {
+      id: 'windhawk',
+      name: 'Windhawk Module Studio (New in v1.8)',
+      short_name: 'Windhawk',
+      color: '#fb923c',
+      description:
+        'Dedicated top-bar Windhawk workspace separate from themes. Auto-discovers Standard & Portable Windhawk installations, lets you enable or disable downloaded modules individually, and opens a compact settings window to edit any module’s options live.',
+      pills: ['Top-Bar Windhawk Tab', 'Live Individual Mod Toggle', 'Direct Mod Settings Window'],
+      downloadUrl: 'https://windhawk.net/',
+      downloadLabel: 'Download Windhawk',
+      requirementBadge: 'Free · Windows Customization',
+      requirementNote:
+        'Customize the Windows 11 Taskbar, Start Menu, Notification Center & Explorer — toggle and configure every downloaded module directly from Meld.',
+    },
+    {
       id: 'wallpaper',
-      name: 'Wallpaper Engine (v1.7)',
+      name: 'Wallpaper Engine (Zero-Lag v1.8)',
       short_name: 'Wallpaper Engine',
       color: '#81d9ff',
       description:
-        'Unpacks native scene.pkg BC7/DXT/MP4 textures, falls back to a zero-clutter GPU desktop capture (hiding Meld, widgets, icons & taskbar), edits custom shader/color properties per theme, and manages global FPS, MSAA, Lockscreen & Screensaver.',
-      pills: ['BC7 & MP4 Scene Unpacker', 'Zero-Clutter GPU Capture', 'Per-Theme & Global Props'],
+        'Instant cached thumbnail gallery with background scene.pkg BC7/MP4 unpacking, reliable unobstructed GPU Capture Screen snapshots, per-theme custom shader/color properties, and global FPS, MSAA, Lockscreen & Screensaver controls.',
+      pills: ['Zero-Lag Cached Previews', 'Clean GPU Capture Screen', 'Per-Theme & Global Props'],
       downloadUrl: 'https://store.steampowered.com/app/431960/Wallpaper_Engine/',
       downloadLabel: 'Get on Steam',
       requirementBadge: 'Steam · Exclusive Backend #1',
       requirementNote:
-        'Animated Steam Workshop & scene wallpapers, native scene.pkg unpacking, per-theme custom properties, and global quality/screensaver controls.',
+        'Animated Steam Workshop & scene wallpapers, instant cached gallery previews, clean GPU screen capture, and per-theme custom properties.',
     },
     {
       id: 'lively',
-      name: 'Lively Wallpaper (New in v1.7)',
+      name: 'Lively Wallpaper',
       short_name: 'Lively Wallpaper',
       color: '#57e6d6',
       description:
-        'Full free & open-source Lively Wallpaper integration with an exclusive engine toggle in Meld Settings (only one engine runs at a time). Auto-scans Library wallpapers, edits LivelyProperties.json per theme, and controls global screensaver & lockscreen sync.',
+        'Full free & open-source Lively Wallpaper integration with an exclusive toggle in Settings -> Integrations. Auto-scans Library wallpapers, edits LivelyProperties.json per theme, and controls global screensaver & lockscreen sync.',
       pills: ['Exclusive Engine Toggle', 'LivelyProperties.json Editor', 'Free & Open Source'],
       downloadUrl: 'https://www.rocksdanister.com/lively/',
       downloadLabel: 'Download Lively',
@@ -133,12 +147,12 @@ export const SHOWCASE_DATA: ShowcaseData = {
     },
     {
       id: 'rainmeter',
-      name: 'Rainmeter Full-Fidelity Skins (v1.7)',
+      name: 'Rainmeter Full-Fidelity Skins',
       short_name: 'Rainmeter',
       color: '#9ac9ff',
       description:
-        'Renders ALL installed Rainmeter widgets cleanly without DPI clipping via 2.25x oversized Two-Pass Black/White Matte capture + .ini meter blueprint parsing — plus 1:1 physical pixel placement, Opacity, Click-Through, and !SetVariable tinting.',
-      pills: ['DPI-Safe Two-Pass Capture', 'All Skins Rendered 1:1', 'Non-Destructive !SetVariable'],
+        'Renders ALL installed Rainmeter widgets cleanly without DPI clipping via 2.25x oversized Two-Pass Black/White Matte capture + zero-GDI cached path lookups — plus 1:1 physical pixel placement, Opacity, Click-Through, and !SetVariable tinting.',
+      pills: ['DPI-Safe Two-Pass Capture', 'Instant Cached Previews', 'Non-Destructive !SetVariable'],
       downloadUrl: 'https://www.rainmeter.net/',
       downloadLabel: 'Download Rainmeter',
       requirementBadge: 'Free · Open Source',
@@ -190,102 +204,92 @@ export const SHOWCASE_DATA: ShowcaseData = {
   ],
   studioShots: [
     {
-      id: 'overview',
-      tab: 'Studio Deck & 1:1 Preview',
-      badge: 'Meld v1.7.0',
-      title: 'Pure Wallpaper-Layer Preview, All Rainmeter Widgets & Fluid Spring UI',
+      id: 'themes',
+      tab: 'Themes & Capture Screen',
+      badge: 'Meld v1.8.0',
+      title: 'Clean Studio Header, Working GPU Capture Screen & Bouncy Spring UI',
       caption:
-        'Preview real moving wallpapers & unpacked scene.pkg art with zero open windows on top, see every Rainmeter widget rendered faithfully, edit per-wallpaper properties right below the gallery, and switch between Wallpaper Engine & Lively Wallpaper.',
+        'Switch between Themes and Windhawk right from the streamlined top bar, snap unobstructed GPU wallpaper frames with Capture Screen, and drag Rainmeter & Weyv widgets on a live 16:9 stage.',
       src: './screenshots/meld-studio-overview.png',
       naturalWidth: 1036,
     },
     {
-      id: 'weyv',
-      tab: 'Weyv Lyrics & Colors',
-      badge: 'Live Sync',
-      title: 'Set Colour vs. Dynamic Spotify Cover + 16:9 Placement Stage',
+      id: 'windhawk',
+      tab: 'Windhawk Modules',
+      badge: 'New in v1.8.0',
+      title: 'Separate Top-Bar Windhawk Page + Compact Direct Module Settings Window',
       caption:
-        'Pick per theme between a Set Colour (Solid or Vertical Shade), live Dynamic Spotify Album Cover hues, or Wallpaper Match — paired with Weyv’s 5 built-in fonts and live window position capture.',
-      src: './screenshots/weyv-lyrics-studio.png',
-      naturalWidth: 1615,
+        'Browse every downloaded Windhawk module (Standard & Portable), flip individual Enable / Disable switches live, and click any module card to edit all of its settings in a compact popup window.',
+      src: './screenshots/meld-studio-overview.png',
+      naturalWidth: 1036,
     },
     {
-      id: 'spotify',
-      tab: 'Spotify Numpad Deck',
-      badge: 'Desktop-Scoped',
-      title: 'Direct Spotify.exe Media Keys & Per-App Volume Mixer',
+      id: 'wallpaper',
+      tab: 'Zero-Lag Wallpaper Gallery',
+      badge: 'Optimized',
+      title: 'Instant Lazy-Thumbnail Gallery, Search Filter & Per-Theme Properties',
       caption:
-        'Customise Numpad +, -, Enter, *, /, and . to control Spotify tracks and per-process volume strictly when the Windows Desktop has focus — passing straight through inside games and apps.',
-      src: './screenshots/spotify-numpad-deck.png',
-      naturalWidth: 732,
+        'Eliminates tab-switch lag spikes with HTTP-cached static thumbnails, progressive scroll batching, and on-demand background scene.pkg unpacking — keeping live video strictly on the active stage.',
+      src: './screenshots/meld-studio-overview.png',
+      naturalWidth: 1036,
     },
     {
-      id: 'rainmeter',
-      tab: 'Rainmeter Live Styling',
-      badge: 'All Skins Supported',
-      title: 'Full-Fidelity Skin Previews, 1:1 Pixel Sliders & Live Tinting',
+      id: 'integrations',
+      tab: 'Compact App Integrations',
+      badge: 'New in v1.8.0',
+      title: 'Compact Per-App Integration Toggles inside Settings',
       caption:
-        'Every Rainmeter skin renders like a real desktop widget in Meld’s stage. Tune X/Y pixel coordinates, screen-edge snapping, live glass opacity, Click-Through, Z-Order, and !SetVariable accent tinting per theme.',
-      src: './screenshots/rainmeter-live-styling.png',
-      naturalWidth: 741,
-    },
-    {
-      id: 'osd',
-      tab: 'Top Notch Toast OSD',
-      badge: 'Layered Win32',
-      title: 'Fenn-Inspired Translucent Notch Notification',
-      caption:
-        'Native alpha-blended Win32 pill overlay confirms theme switches and Spotify track changes with zero browser overhead.',
-      src: './screenshots/notch-toast-osd.png',
-      naturalWidth: 446,
+        'Enable or disable Wallpaper Engine, Lively Wallpaper, Rainmeter, Weyv Desktop Lyrics, Spotify, Zen Browser, and Windhawk individually with a clean logo + name + bouncy switch layout.',
+      src: './screenshots/meld-studio-overview.png',
+      naturalWidth: 1036,
     },
   ],
   features: {
     snapshot: {
-      title: 'Save your whole setup in one click',
-      body: 'Snapshot your active Wallpaper Engine or Lively Wallpaper scene (+ custom properties), all loaded Rainmeter widgets at 1:1 pixels, and live Weyv Lyrics bounds straight into a Numpad preset.',
+      title: 'Save your whole setup & Capture Screen in 1 click',
+      body: 'Snapshot your active Wallpaper Engine or Lively scene, loaded Rainmeter widgets at 1:1 pixels, and Weyv Lyrics bounds — or click Capture Screen for an unobstructed GPU wallpaper frame.',
     },
     focus: {
       title: 'Strictly desktop-scoped',
       body: 'Meld listens only when your Windows Desktop (Progman / WorkerW) has focus. Switch to Excel, a browser, or a game and every Numpad key types normally.',
     },
     light: {
-      title: 'Per-Theme & Global Wallpaper Control',
-      body: 'Edit each wallpaper’s custom colors, sliders & audio right inside its theme — while global settings (Screensaver, Lockscreen override, FPS, MSAA & power rules) live in a dedicated Settings tab.',
+      title: 'Top-Bar Windhawk Module Studio',
+      body: 'Switch to the dedicated Windhawk tab at the top of Meld to toggle downloaded Windhawk modules individually and edit any module’s settings inside a compact popup window.',
     },
     game: {
       title: 'Fullscreen Game Optimizer',
       body: 'Zero-polling SetWinEventHook detects D3D/Vulkan/OpenGL fullscreen games, suspends Rainmeter skins & Weyv Lyrics (0% GPU/CPU, 100% anti-cheat safe), and restores your layout on exit.',
     },
     hud: {
-      title: 'Wallpaper Engine ↔ Lively + Mica-Safe',
-      body: 'Toggle exclusively between Wallpaper Engine and Lively Wallpaper in Settings. Built with fluid spring animations to coexist cleanly with Mica For Everyone, Windhawk, TranslucentTB, Transparent Zen, and Fenn.',
+      title: 'Compact Integrations & Bouncy Spring UI',
+      body: 'Toggle individual app integrations in Settings -> Integrations, and enjoy 120fps GPU-composited bouncy spring animations across every tab, modal, button, and zero-lag preview.',
     },
   },
   faq: [
     {
-      q: 'Can I use Lively Wallpaper instead of Wallpaper Engine?',
-      a: 'Yes! Meld v1.7.0 natively supports both Wallpaper Engine and Lively Wallpaper (free & open source). Open Meld Settings -> Meld & Deck Settings to toggle exclusively between Wallpaper Engine and Lively Wallpaper — Meld ensures only one wallpaper engine runs at a time so they never conflict.',
+      q: 'How does the new Windhawk tab & module settings window work in Meld v1.8.0?',
+      a: 'Click the Windhawk pill in Meld’s top bar to switch from Themes to your Windhawk page. Meld automatically detects both Standard (%ProgramData%\\Windhawk + HKLM) and Portable (windhawk.ini) installations, lists all downloaded modules with individual Enable/Disable switches, and opens a compact settings window when you click any module so you can tweak toggles, dropdowns, sliders, colors, and XAML rules live.',
     },
     {
-      q: 'Where do I edit per-wallpaper properties vs. global settings like Screensaver & Lockscreen?',
-      a: 'Inside each theme’s Wallpaper tab, a Per-Theme Wallpaper Inspector sits directly under the wallpaper gallery so you can customize that specific wallpaper’s colors, sliders, toggles, playback speed, and audio per theme. System-wide settings (Screensaver, Lockscreen image override, target FPS, MSAA, and power pause rules) live in Meld Settings -> Wallpaper Global Settings.',
+      q: 'Can I enable or disable individual app integrations in Meld?',
+      a: 'Yes! Open Meld Settings -> Integrations for a compact per-app toggle list (small app logo, name, and switch) covering Wallpaper Engine, Lively Wallpaper, Rainmeter, Weyv Desktop Lyrics, Spotify, Zen Browser, and Windhawk.',
     },
     {
-      q: 'How does Meld v1.7.0 render wallpapers and all Rainmeter widgets cleanly in the preview?',
-      a: 'Meld streams native .mp4/.webm wallpaper video, unpacks Wallpaper Engine scene.pkg textures (including BC7, DXT1/3/5 & TEXB0004 embedded MP4 streams), and falls back to a zero-clutter GPU desktop capture (using WDA_EXCLUDEFROMCAPTURE while briefly hiding widgets, desktop icons & taskbar so nothing ever obstructs the wallpaper). For Rainmeter, Meld captures 2.25x DPI-safe Two-Pass Black/White Matte PNGs and parses .ini meter blueprints so every Rainmeter skin renders cleanly without edge clipping.',
+      q: 'Why is switching tabs and opening the Wallpaper Engine tab so much faster in v1.8.0?',
+      a: 'Meld v1.8.0 replaces simultaneous <video autoPlay> gallery decoders with HTTP-cached static thumbnails (loading="lazy" + content-visibility: auto), progressive scroll batching, an in-memory wallpaper scan cache, zero-GDI Rainmeter path lookups, and pure GPU transform/opacity spring keyframes.',
+    },
+    {
+      q: 'How was the Capture Screen button fixed in v1.8.0?',
+      a: 'On Windows 10/11, SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) caused GDI screen captures to paint Meld’s window solid black and fail validation. Meld v1.8.0 briefly hides its window and desktop overlays for ~2 DWM frames to snap a crystal-clear GPU wallpaper frame, restores focus immediately, and prioritizes your captured frame over auto-unpacked textures.',
     },
     {
       q: 'Can I still use my Numpad normally in games, Excel, or browsers?',
       a: 'Yes — 100%. Meld checks foreground window class ownership at the Win32 hook level and triggers strictly when your Windows Desktop (Progman / WorkerW / SHELLDLL_DefView) is focused. Inside any app or game, your Numpad passes straight through untouched.',
     },
     {
-      q: 'Is Fullscreen Game Optimizer safe with anti-cheat games?',
-      a: 'Yes. Meld uses passive Windows event hooks (EVENT_SYSTEM_FOREGROUND & EVENT_OBJECT_LOCATIONCHANGE) and checks window screen bounds without ever calling OpenProcess, ReadProcessMemory, or injecting DLLs into games.',
-    },
-    {
       q: 'How much RAM and CPU does Meld actually use?',
-      a: 'Meld.exe is a standalone ~1.3 MB native Windows x64 binary. Running silently in the System Tray, Meld uses ~2.5–4 MB of RAM and 0.00% CPU at idle. The embedded WebView2 Studio only runs while you have the configuration window open.',
+      a: 'Meld.exe is a standalone ~1.4 MB native Windows x64 binary. Running silently in the System Tray, Meld uses ~2.5–4 MB of RAM and 0.00% CPU at idle. The embedded WebView2 Studio only runs while you have the configuration window open.',
     },
   ],
   tour: [

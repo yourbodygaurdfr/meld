@@ -136,10 +136,12 @@ export interface FeatureSettings {
   launchAtStartup: boolean;
   enableAutoUpdateCheck?: boolean;
   skippedUpdateVersion?: string;
+  enableWindhawkIntegration?: boolean;
   customWallpaperExe: string;
   customLivelyExe?: string;
   customRainmeterExe: string;
   customWeyvExe: string;
+  customWindhawkExe?: string;
   customSkinsDir: string;
   customLockscreenImage?: string;
 }
@@ -189,10 +191,12 @@ export const DEFAULT_FEATURE_SETTINGS: FeatureSettings = {
   launchAtStartup: true,
   enableAutoUpdateCheck: true,
   skippedUpdateVersion: '',
+  enableWindhawkIntegration: true,
   customWallpaperExe: '',
   customLivelyExe: '',
   customRainmeterExe: '',
   customWeyvExe: '',
+  customWindhawkExe: '',
   customSkinsDir: '',
   customLockscreenImage: '',
 };
@@ -364,10 +368,60 @@ export interface NativeSystemInfo {
   discoveredSkins: DiscoveredSkin[];
 }
 
+export interface WindhawkSelectOption {
+  value: string;
+  label: string;
+}
+
+export interface WindhawkSettingField {
+  key: string;
+  name: string;
+  description: string;
+  section: string;
+  kind: 'bool' | 'int' | 'float' | 'slider' | 'select' | 'color' | 'string' | 'string_list' | string;
+  value: string;
+  defaultValue: string;
+  listValues: string[];
+  options: WindhawkSelectOption[];
+  min?: number | null;
+  max?: number | null;
+  regKind: 'dword' | 'sz' | 'sz_list' | string;
+}
+
+export interface WindhawkModInfo {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  author: string;
+  homepage: string;
+  includeTargets: string[];
+  enabled: boolean;
+  settings: WindhawkSettingField[];
+  hasSource: boolean;
+}
+
+export interface WindhawkStatusResponse {
+  installed: boolean;
+  running: boolean;
+  portable: boolean;
+  exePath?: string | null;
+  appDataPath?: string | null;
+  mods: WindhawkModInfo[];
+}
+
+export interface WindhawkSaveEntry {
+  key: string;
+  kind: string;
+  regKind: string;
+  value: string;
+  listValues?: string[];
+}
+
 export interface IpcLogEntry {
   id: string;
   timestamp: string;
-  subsystem: 'HOOK' | 'WALLPAPER' | 'RAINMETER' | 'WIN_DWM' | 'OSD';
+  subsystem: 'HOOK' | 'WALLPAPER' | 'RAINMETER' | 'WIN_DWM' | 'OSD' | 'WINDHAWK';
   command: string;
   status: 'ok' | 'blocked';
 }

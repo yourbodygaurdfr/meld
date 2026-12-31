@@ -1,6 +1,6 @@
 [package]
 name = "meld"
-version = "1.7.0"
+version = "1.8.0"
 edition = "2021"
 description = "Ultra-lightweight Desktop Theme Deck for Wallpaper Engine, Lively Wallpaper, Rainmeter & Windows Accent Colors"
 

@@ -1,182 +1,253 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    color-scheme: dark;
+    /* Real multi-step spring overshoot curve + cubic-bezier fallback */
+    --meld-spring-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --meld-spring-pop: cubic-bezier(0.22, 1.48, 0.36, 1);
+    --meld-spring-snappy: cubic-bezier(0.25, 1.35, 0.45, 1);
+    --meld-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @supports (transition-timing-function: linear(0, 1)) {
+    :root {
+      --meld-spring-bounce: linear(
+        0, 0.42 8%, 0.79 16.5%, 1.03 25.5%, 1.11 33%, 1.11 38.5%,
+        1.05 49%, 0.995 62%, 0.992 75%, 1
+      );
+      --meld-spring-pop: linear(
+        0, 0.51 9%, 0.89 18%, 1.08 27%, 1.12 34%, 1.06 46%,
+        0.99 61%, 1
+      );
+    }
+  }
+
+  * {
+    box-sizing: border-box;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  select {
+    user-select: text;
+  }
+
   html,
   body,
   #root {
-    width: 100%;
-    height: 100%;
     margin: 0;
     padding: 0;
-    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  }
-
-  code,
-  pre,
-  .font-mono {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0c0e0d;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI Variable', 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
 }
 
-/* Meld v1.7.0 Fluid Spring & Micro-Interaction Motion Engine */
-:root {
-  --meld-spring-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --meld-spring-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --meld-smooth-quint: cubic-bezier(0.16, 1, 0.3, 1);
+/* Pure GPU-composited bouncy spring keyframes (0 blur rasterization = zero lag!) */
+@keyframes meldTabSpringIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.976);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.006);
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(0, 1px, 0) scale(0.999);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
-@keyframes shrinkBar {
+@keyframes meldWorkspaceBounceIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.982);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.004);
+  }
+  82% {
+    opacity: 1;
+    transform: translate3d(0, 1px, 0) scale(0.999);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes meldTabPillBounce {
+  0% {
+    transform: scale(0.9);
+  }
+  55% {
+    transform: scale(1.06);
+  }
+  80% {
+    transform: scale(0.985);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes meldBackdropIn {
   from {
-    transform: scaleX(1);
-    opacity: 0.95;
+    opacity: 0;
   }
   to {
-    transform: scaleX(0);
-    opacity: 0.25;
-  }
-}
-
-@keyframes meldTabEnter {
-  0% {
-    opacity: 0;
-    transform: translateY(10px) scale(0.988);
-    filter: blur(2px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-    filter: blur(0);
-  }
-}
-
-@keyframes meldModalBackdrop {
-  0% {
-    opacity: 0;
-  }
-  100% {
     opacity: 1;
   }
 }
 
-@keyframes meldModalPop {
+@keyframes meldModalSpringPop {
   0% {
     opacity: 0;
-    transform: translateY(16px) scale(0.945);
+    transform: translate3d(0, 18px, 0) scale(0.91);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(1.018);
+  }
+  82% {
+    opacity: 1;
+    transform: translate3d(0, 1.5px, 0) scale(0.996);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
-@keyframes meldStageMorph {
+@keyframes meldCardBounceIn {
   0% {
-    opacity: 0.72;
-    transform: scale(0.992);
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+  62% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.012);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes meldBadgePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.75);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.08);
   }
   100% {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-@keyframes meldCardReveal {
-  0% {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes meldAmbientBreath {
-  0%,
-  100% {
-    opacity: 0.78;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.035);
   }
 }
 
 .meld-tab-panel {
-  animation: meldTabEnter 340ms var(--meld-spring-out) both;
+  animation: meldTabSpringIn 360ms var(--meld-ease-out) both;
   will-change: transform, opacity;
 }
 
-.meld-modal-backdrop {
-  animation: meldModalBackdrop 220ms ease-out both;
+.meld-workspace-panel {
+  animation: meldWorkspaceBounceIn 380ms var(--meld-ease-out) both;
+  will-change: transform, opacity;
+}
+
+.meld-tab-pill-active {
+  animation: meldTabPillBounce 340ms var(--meld-ease-out) both;
+}
+
+.meld-backdrop-fade {
+  animation: meldBackdropIn 180ms ease-out both;
 }
 
 .meld-modal-pop {
-  animation: meldModalPop 360ms var(--meld-smooth-quint) both;
+  animation: meldModalSpringPop 360ms var(--meld-ease-out) both;
   will-change: transform, opacity;
 }
 
-.meld-stage-morph {
-  animation: meldStageMorph 380ms var(--meld-spring-out) both;
-}
-
-.meld-card-hover {
-  transition:
-    transform 260ms var(--meld-spring-out),
-    background-color 220ms ease,
-    border-color 220ms ease,
-    box-shadow 260ms var(--meld-spring-out);
-}
-.meld-card-hover:hover {
-  transform: translateY(-1.5px);
-}
-.meld-card-hover:active {
-  transform: translateY(0) scale(0.982);
+.meld-badge-pop {
+  animation: meldBadgePop 300ms var(--meld-ease-out) both;
 }
 
 .meld-press {
   transition:
-    transform 220ms var(--meld-spring-overshoot),
-    background-color 200ms ease,
-    border-color 200ms ease,
+    transform 300ms var(--meld-spring-bounce),
+    background-color 180ms ease,
+    border-color 180ms ease,
     box-shadow 220ms ease,
-    opacity 200ms ease;
+    opacity 160ms ease;
 }
-.meld-press:hover {
-  transform: translateY(-1px);
+
+.meld-press:hover:not(:disabled) {
+  transform: translate3d(0, -1px, 0) scale(1.022);
 }
-.meld-press:active {
-  transform: scale(0.955);
+
+.meld-press:active:not(:disabled) {
+  transform: translate3d(0, 0.5px, 0) scale(0.935);
+  transition-duration: 90ms;
+}
+
+.meld-card-hover {
+  transition:
+    transform 320ms var(--meld-spring-bounce),
+    background-color 180ms ease,
+    border-color 200ms ease,
+    box-shadow 240ms ease;
+}
+
+.meld-card-hover:hover {
+  transform: translate3d(0, -2.5px, 0) scale(1.012);
+}
+
+.meld-card-hover:active {
+  transform: translate3d(0, 0, 0) scale(0.978);
+  transition-duration: 100ms;
 }
 
 .meld-switch-thumb {
   transition:
-    left 260ms var(--meld-spring-overshoot),
-    transform 240ms var(--meld-spring-overshoot),
-    background-color 200ms ease;
+    transform 340ms var(--meld-spring-bounce),
+    background-color 180ms ease;
 }
 
-.meld-ambient-glow {
-  animation: meldAmbientBreath 7s ease-in-out infinite;
+button:active .meld-switch-thumb {
+  transform: scaleX(1.16);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .meld-tab-panel,
-  .meld-modal-backdrop,
-  .meld-modal-pop,
-  .meld-stage-morph,
-  .meld-ambient-glow {
-    animation: none !important;
-  }
-  .meld-card-hover,
-  .meld-press,
-  .meld-switch-thumb {
-    transition-duration: 80ms !important;
-  }
+/* Offscreen card virtualization for heavy wallpaper grids */
+.meld-cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 160px 104px;
 }
 
-/* Subtle custom dark scrollbars matching Fenn */
+.font-mond {
+  font-family: 'Montserrat', 'Inter', sans-serif;
+  letter-spacing: 0.22em;
+}
+
+.font-mono-tech {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Subtle custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -185,9 +256,24 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .meld-tab-panel,
+  .meld-workspace-panel,
+  .meld-tab-pill-active,
+  .meld-backdrop-fade,
+  .meld-modal-pop,
+  .meld-badge-pop,
+  .meld-press,
+  .meld-card-hover,
+  .meld-switch-thumb {
+    animation: none !important;
+    transition: none !important;
+  }
 }

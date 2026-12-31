@@ -32,6 +32,8 @@ import {
   LayoutGrid,
   Monitor,
   ArrowUpCircle,
+  Feather,
+  Search,
 } from 'lucide-react';
 import {
   ThemePreset,
@@ -68,6 +70,7 @@ import {
   checkNativeUpdatesNow,
   openNativeReleasePage,
   dismissNativeUpdatePrompt,
+  ensureNativeWallpaperMedia,
 } from '../nativeBridge';
 import { LiveWallpaperCanvas } from './LiveWallpaperCanvas';
 import { MondWidgetsLayer, resolveSkinBoundingBox } from './MondWidgetsLayer';
@@ -76,6 +79,7 @@ import { RainmeterManagerModal } from './RainmeterManagerModal';
 import { SaveDesktopPresetModal } from './SaveDesktopPresetModal';
 import { UpdatePromptModal } from './UpdatePromptModal';
 import { ThemeWallpaperPropsPanel } from './ThemeWallpaperPropsPanel';
+import { WindhawkPage } from './WindhawkPage';
 
 interface MeldStudioWindowProps {
   open: boolean;
@@ -114,7 +118,8 @@ interface MeldStudioWindowProps {
     action: 'activate' | 'deactivate' | 'refresh' | 'refresh_app',
     skin?: DiscoveredSkin
   ) => void;
-  onCaptureRealWallpaperFrame?: (workshopId: string) => void;
+  onCaptureRealWallpaperFrame?: (workshopId: string) => Promise<string | null> | void;
+  onLogWindhawk?: (cmd: string, status?: 'ok' | 'blocked') => void;
 }
 
 type InspectorTab = 'mond' | 'wallpaper' | 'colors' | 'spotify' | 'ipc';
@@ -150,7 +155,9 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
   onOverwriteThemeWithSnapshot,
   onLiveSkinAction,
   onCaptureRealWallpaperFrame,
+  onLogWindhawk,
 }) => {
+  const [topWorkspace, setTopWorkspace] = useState<'themes' | 'windhawk'>('themes');
   const [tab, setTab] = useState<InspectorTab>('mond');
   const [recordingKey, setRecordingKey] = useState(false);
   const [selectedWidget, setSelectedWidget] = useState<MondWidgetId | null>('clock');
@@ -159,6 +166,10 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [skinsManagerOpen, setSkinsManagerOpen] = useState(false);
   const [capturingWeyv, setCapturingWeyv] = useState(false);
+  const [capturingScreen, setCapturingScreen] = useState(false);
+  const [capturedScreenFlash, setCapturedScreenFlash] = useState(false);
+  const [wpSearchQuery, setWpSearchQuery] = useState('');
+  const [visibleWpCount, setVisibleWpCount] = useState(18);
   const [liveTrackOverride, setLiveTrackOverride] = useState<string>('');
   const [spotifyStatusMsg, setSpotifyStatusMsg] = useState<string>('');
   const [showWeyvOverlay, setShowWeyvOverlay] = useState<boolean>(true);
@@ -266,7 +277,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
 
   useEffect(() => {
     const el = mainPreviewStageRef.current;
-    if (!el || !open) return;
+    if (!el || !open || topWorkspace !== 'themes') return;
     const measure = () => {
       if (el.clientWidth > 24 && el.clientHeight > 24 && screenW > 0 && screenH > 0) {
         setMainPreviewScale(Math.min(el.clientWidth / screenW, el.clientHeight / screenH));
@@ -276,7 +287,45 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [open, screenW, screenH]);
+  }, [open, screenW, screenH, topWorkspace]);
+
+  useEffect(() => {
+    if (settings.enableWindhawkIntegration === false && topWorkspace === 'windhawk') {
+      setTopWorkspace('themes');
+    }
+  }, [settings.enableWindhawkIntegration, topWorkspace]);
+
+  useEffect(() => {
+    setVisibleWpCount(18);
+  }, [tab, wpSearchQuery, settings.wallpaperProvider]);
+
+  // On-demand background `scene.pkg` unpacker for the single selected wallpaper (zero gallery blocking!)
+  useEffect(() => {
+    if (!open || !isNativeApp || !editingTheme.wallpaperProjectPath) return;
+    if (editingTheme.wallpaperRealMediaPath) return;
+    let cancelled = false;
+    ensureNativeWallpaperMedia(editingTheme.wallpaperProjectPath).then((res) => {
+      if (cancelled || !res?.ok || !res.realMediaPath) return;
+      onUpdateTheme(editingTheme.id, (prev) => {
+        if (prev.wallpaperRealMediaPath) return prev;
+        return {
+          ...prev,
+          wallpaperRealMediaPath: res.realMediaPath!,
+          wallpaperMediaType: res.mediaType || prev.wallpaperMediaType || 'image',
+        };
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    open,
+    isNativeApp,
+    editingTheme.id,
+    editingTheme.wallpaperProjectPath,
+    editingTheme.wallpaperRealMediaPath,
+    onUpdateTheme,
+  ]);
 
   useEffect(() => {
     if (!recordingKey) return;
@@ -711,14 +760,22 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
       normWinPath(w.projectJsonPath) === normWinPath(editingTheme.wallpaperProjectPath)
   );
 
-  // Prefer REAL wallpaper media (full-res .mp4/.webm video, unpacked scene.pkg / materials/*.tex HD texture, or zero-clutter live GPU screenshot)
-  const effectiveMediaPath =
-    selectedNativeWp?.realMediaPath || editingTheme.wallpaperRealMediaPath || undefined;
+  // Prefer explicit user screen captures (`_capture.png` / `_live.png`) FIRST so clicking "Capture Screen" is never overridden!
+  const hasExplicitThemeCapture = Boolean(
+    editingTheme.wallpaperRealMediaPath &&
+      (editingTheme.wallpaperRealMediaPath.endsWith('_capture.png') ||
+        editingTheme.wallpaperRealMediaPath.endsWith('_live.png'))
+  );
+  const effectiveMediaPath = hasExplicitThemeCapture
+    ? editingTheme.wallpaperRealMediaPath
+    : selectedNativeWp?.realMediaPath || editingTheme.wallpaperRealMediaPath || undefined;
+
   const effectiveIsVideo =
-    (Boolean(effectiveMediaPath) && isVideoFileExt(effectiveMediaPath)) ||
-    (!effectiveMediaPath &&
-      editingTheme.wallpaperMediaType === 'video' &&
-      Boolean(editingTheme.customWallpaperUrl));
+    !hasExplicitThemeCapture &&
+    ((Boolean(effectiveMediaPath) && isVideoFileExt(effectiveMediaPath)) ||
+      (!effectiveMediaPath &&
+        editingTheme.wallpaperMediaType === 'video' &&
+        Boolean(editingTheme.customWallpaperUrl)));
 
   const previewVideoUrl = effectiveIsVideo
     ? getNativeMediaUrl(effectiveMediaPath, mediaBust) || editingTheme.customWallpaperUrl
@@ -731,6 +788,69 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
   const previewImageUrl = !previewVideoUrl
     ? getNativeMediaUrl(effectiveMediaPath, mediaBust) || editingTheme.customWallpaperUrl
     : undefined;
+
+  const handleTriggerCaptureScreen = async () => {
+    if (capturingScreen) return;
+    setCapturingScreen(true);
+    setCapturedScreenFlash(false);
+
+    try {
+      if (isNativeApp && onCaptureRealWallpaperFrame) {
+        const resPath = await onCaptureRealWallpaperFrame(
+          selectedNativeWp?.workshopId || editingTheme.id
+        );
+        if (resPath) {
+          setCapturedScreenFlash(true);
+          window.setTimeout(() => setCapturedScreenFlash(false), 2200);
+        }
+      } else {
+        // Browser Preview Mode: snapshot the live stage canvas / video into a crisp PNG preview!
+        const stageEl = mainPreviewStageRef.current;
+        let dataUrl: string | undefined;
+        if (stageEl) {
+          const canvasEl = stageEl.querySelector('canvas');
+          const videoEl = stageEl.querySelector('video');
+          if (canvasEl && canvasEl.width > 0 && canvasEl.height > 0) {
+            dataUrl = canvasEl.toDataURL('image/png');
+          } else if (videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+            const off = document.createElement('canvas');
+            off.width = Math.min(1280, videoEl.videoWidth);
+            off.height = Math.round((off.width * videoEl.videoHeight) / videoEl.videoWidth);
+            const ctx = off.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(videoEl, 0, 0, off.width, off.height);
+              dataUrl = off.toDataURL('image/png');
+            }
+          }
+        }
+        if (dataUrl) {
+          onUpdateTheme(editingTheme.id, (prev) => ({
+            ...prev,
+            customWallpaperUrl: dataUrl,
+            wallpaperMediaType: 'image',
+          }));
+        }
+        if (onCaptureRealWallpaperFrame) {
+          await onCaptureRealWallpaperFrame(editingTheme.id);
+        }
+        setCapturedScreenFlash(true);
+        window.setTimeout(() => setCapturedScreenFlash(false), 2200);
+      }
+    } finally {
+      setCapturingScreen(false);
+    }
+  };
+
+  const filteredGalleryWallpapers = wpSearchQuery.trim()
+    ? allWallpapers.filter((w) => {
+        const q = wpSearchQuery.trim().toLowerCase();
+        return (
+          w.title.toLowerCase().includes(q) ||
+          w.workshopId.toLowerCase().includes(q)
+        );
+      })
+    : allWallpapers;
+  const visibleGalleryWallpapers = filteredGalleryWallpapers.slice(0, visibleWpCount);
 
   const installedSkinCount = nativeSys?.discoveredSkins.length ?? 0;
 
@@ -773,12 +893,12 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
             >
               <Sparkles className="w-4 h-4 stroke-[2.4]" />
             </div>
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-center gap-2">
               <span className="text-[15px] font-bold tracking-[-0.025em] text-white">
                 Meld
               </span>
               <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.09] text-white/65">
-                v1.7.0
+                v1.8.0
               </span>
               {updateStatus?.updateAvailable && (
                 <button
@@ -796,12 +916,9 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                   <span>Update {updateStatus.latestVersion}</span>
                 </button>
               )}
-              <span className="text-[11px] text-white/45 hidden sm:inline">
-                Mica · Windhawk · Fenn Compatible
-              </span>
             </div>
 
-            <div className="hidden md:flex items-center gap-2 ml-2 px-3 py-1 rounded-full bg-white/[0.045] border border-white/[0.08]">
+            <div className="hidden lg:flex items-center gap-2 ml-1 px-2.5 py-1 rounded-full bg-white/[0.045] border border-white/[0.08]">
               <span
                 className="w-2 h-2 rounded-full"
                 style={{
@@ -813,6 +930,38 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                 {activeTheme.name} ({activeTheme.numpadKey.replace('Numpad', 'NUM ')})
               </span>
             </div>
+
+            {/* TOP-LEVEL WORKSPACE SWITCHER: THEMES vs WINDHAWK */}
+            {settings.enableWindhawkIntegration !== false && (
+              <div className="flex items-center gap-1 p-1 rounded-full bg-black/35 border border-white/[0.1] ml-1">
+                <button
+                  type="button"
+                  onClick={() => setTopWorkspace('themes')}
+                  className={`meld-press px-3 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer ${
+                    topWorkspace === 'themes'
+                      ? 'meld-tab-pill-active text-[#0c0f0d] shadow-sm'
+                      : 'text-white/65 hover:text-white'
+                  }`}
+                  style={topWorkspace === 'themes' ? { backgroundColor: uiAccent } : undefined}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Themes</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTopWorkspace('windhawk')}
+                  className={`meld-press px-3 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer ${
+                    topWorkspace === 'windhawk'
+                      ? 'meld-tab-pill-active text-[#0c0f0d] shadow-sm'
+                      : 'text-white/65 hover:text-white'
+                  }`}
+                  style={topWorkspace === 'windhawk' ? { backgroundColor: uiAccent } : undefined}
+                >
+                  <Feather className="w-3 h-3" />
+                  <span>Windhawk</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -820,7 +969,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
             <button
               type="button"
               onClick={onOpenSaveDesktopModal}
-              className="h-8 px-3 rounded-full border flex items-center gap-1.5 text-[11px] font-semibold transition-colors cursor-pointer"
+              className="meld-press h-8 px-3 rounded-full border flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer"
               style={{
                 backgroundColor: `${uiAccent}1c`,
                 borderColor: `${uiAccent}55`,
@@ -836,13 +985,22 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
               <button
                 type="button"
                 onClick={onScanPc}
-                className="h-8 px-3 rounded-full bg-white/[0.055] hover:bg-white/[0.11] border border-white/[0.09] flex items-center gap-1.5 text-[11px] font-medium text-white/85 transition-colors cursor-pointer"
+                className="meld-press h-8 px-3 rounded-full bg-white/[0.055] hover:bg-white/[0.11] border border-white/[0.09] flex items-center gap-1.5 text-[11px] font-medium text-white/85 cursor-pointer"
                 title="Re-scan installed Wallpaper Engine projects & all Rainmeter skin folders"
               >
                 <RefreshCw className="w-3.5 h-3.5" style={{ color: uiAccent }} />
                 <span className="hidden md:inline">Scan PC</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="meld-press w-8 h-8 rounded-full bg-white/[0.055] hover:bg-white/[0.12] border border-white/[0.09] flex items-center justify-center text-white/85 cursor-pointer"
+              title="Open Meld Settings & App Integrations"
+            >
+              <Settings className="w-3.5 h-3.5" style={{ color: uiAccent }} />
+            </button>
 
             {onPreviewPeekHud && (
               <button
@@ -884,8 +1042,18 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
           </div>
         </div>
 
-        {/* MAIN BENTO WORKSPACE */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[282px_1fr] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.07]">
+        {/* MAIN WORKSPACE: THEMES vs WINDHAWK */}
+        {topWorkspace === 'windhawk' && settings.enableWindhawkIntegration !== false ? (
+          <WindhawkPage
+            accentHex={uiAccent}
+            isNative={isNativeApp}
+            onLogCommand={onLogWindhawk}
+          />
+        ) : (
+        <div
+          key="themes-workspace"
+          className="meld-workspace-panel flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[282px_1fr] divide-y lg:divide-y-0 lg:divide-x divide-white/[0.07]"
+        >
           {/* LEFT SIDEBAR (with pinned Bottom-Left Rainmeter Skins & Settings buttons!) */}
           <div className="flex flex-col min-h-0">
             <div className="p-3.5 flex-1 overflow-y-auto space-y-3">
@@ -1307,21 +1475,34 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                     </button>
                   )}
 
-                  {isNativeApp && onCaptureRealWallpaperFrame && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onCaptureRealWallpaperFrame(
-                          selectedNativeWp?.workshopId || 'desktop_current'
-                        )
-                      }
-                      className="px-2.5 py-0.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-[10px] font-medium text-white/85 flex items-center gap-1 cursor-pointer"
-                      title="Take a 100% clean live wallpaper screenshot with Meld, foreground windows, taskbar, desktop icons & Rainmeter widgets hidden"
-                    >
-                      <Camera className="w-3 h-3" style={{ color: uiAccent }} />
-                      <span>Capture Clean Wallpaper</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={capturingScreen}
+                    onClick={() => void handleTriggerCaptureScreen()}
+                    className={`meld-press px-2.5 py-0.5 rounded-full border text-[10px] font-semibold flex items-center gap-1 cursor-pointer ${
+                      capturedScreenFlash
+                        ? 'meld-badge-pop bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                        : 'bg-white/[0.06] hover:bg-white/[0.13] border-white/[0.14] text-white/90'
+                    }`}
+                    title="Capture a 100% clean unobstructed wallpaper screen frame for this theme"
+                  >
+                    {capturingScreen ? (
+                      <>
+                        <RefreshCw className="w-3 h-3 animate-spin" style={{ color: uiAccent }} />
+                        <span>Capturing...</span>
+                      </>
+                    ) : capturedScreenFlash ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-300" />
+                        <span>Screen Captured!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Camera className="w-3 h-3" style={{ color: uiAccent }} />
+                        <span>Capture Screen</span>
+                      </>
+                    )}
+                  </button>
 
                   {isNativeApp && onCaptureLiveRainmeter && (
                     <button
@@ -1502,9 +1683,9 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => setTab(item.id)}
-                    className={`meld-press px-3 py-1.5 rounded-xl text-[11.5px] font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
+                    className={`meld-press px-3 py-1.5 rounded-xl text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer ${
                       active
-                        ? 'text-[#0d100e] font-semibold shadow-sm'
+                        ? 'meld-tab-pill-active text-[#0d100e] font-semibold shadow-sm'
                         : 'text-white/65 hover:text-white'
                     }`}
                     style={active ? { backgroundColor: uiAccent } : undefined}
@@ -1983,19 +2164,64 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-h-[245px] overflow-y-auto pr-1">
-                  {allWallpapers.map((wp) => {
+                {/* Fast Search + Wallpaper Count Bar */}
+                {allWallpapers.length > 6 && (
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="relative flex-1 max-w-xs">
+                      <Search className="w-3.5 h-3.5 text-white/35 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={wpSearchQuery}
+                        onChange={(e) => setWpSearchQuery(e.target.value)}
+                        placeholder={`Search ${allWallpapers.length} wallpapers...`}
+                        className="w-full h-7.5 pl-8 pr-7 rounded-xl bg-black/35 border border-white/[0.09] text-[11px] text-white placeholder:text-white/35 focus:outline-none focus:border-white/25 select-text"
+                      />
+                      {wpSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setWpSearchQuery('')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                    <span className="text-[10px] font-mono text-white/45">
+                      Showing {visibleGalleryWallpapers.length} of {filteredGalleryWallpapers.length}
+                    </span>
+                  </div>
+                )}
+
+                <div
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    if (
+                      visibleWpCount < filteredGalleryWallpapers.length &&
+                      el.scrollTop + el.clientHeight >= el.scrollHeight - 120
+                    ) {
+                      setVisibleWpCount((prev) =>
+                        Math.min(filteredGalleryWallpapers.length, prev + 18)
+                      );
+                    }
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 max-h-[245px] overflow-y-auto pr-1"
+                >
+                  {visibleGalleryWallpapers.map((wp) => {
                     const isReal = Boolean(wp.projectJsonPath);
                     const selected = isReal
                       ? normWinPath(editingTheme.wallpaperProjectPath) ===
                         normWinPath(wp.projectJsonPath)
                       : !editingTheme.wallpaperProjectPath && editingTheme.wallpaperId === wp.id;
 
-                    const realUrl = getNativeMediaUrl(wp.realMediaPath, mediaBust);
-                    const fallbackThumb = wp.previewImagePath
+                    const isVideo = isVideoFileExt(wp.realMediaPath);
+                    // IMPORTANT PERFORMANCE OPTIMIZATION:
+                    // Gallery cards ALWAYS use lightweight static thumbnails (`previewImagePath` or non-video image)
+                    // with `loading="lazy" decoding="async"` — NEVER mount dozens of `<video autoPlay>` decoders in the grid!
+                    const cardThumbUrl = wp.previewImagePath
                       ? getNativeThumbUrl(wp.previewImagePath)
-                      : undefined;
-                    const isVideo = isVideoFileExt(wp.realMediaPath) && Boolean(realUrl);
+                      : !isVideo && wp.realMediaPath
+                        ? getNativeThumbUrl(wp.realMediaPath)
+                        : undefined;
 
                     return (
                       <button
@@ -2012,7 +2238,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                             customWallpaperUrl: undefined,
                           }))
                         }
-                        className="meld-card-hover rounded-2xl p-2.5 border text-left cursor-pointer"
+                        className="meld-cv-card meld-card-hover rounded-2xl p-2.5 border text-left cursor-pointer"
                         style={{
                           backgroundColor: selected
                             ? 'rgba(255,255,255,0.08)'
@@ -2021,25 +2247,15 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
                         }}
                       >
                         <div
-                          className="w-full aspect-[16/9] rounded-xl mb-2 border border-white/10 relative overflow-hidden bg-cover bg-center bg-black"
-                          style={
-                            !isVideo
-                              ? {
-                                  background:
-                                    realUrl || fallbackThumb
-                                      ? `url("${realUrl || fallbackThumb}") center/cover`
-                                      : wp.previewGradient,
-                                }
-                              : undefined
-                          }
+                          className="w-full aspect-[16/9] rounded-xl mb-2 border border-white/10 relative overflow-hidden bg-black"
+                          style={!cardThumbUrl ? { background: wp.previewGradient } : undefined}
                         >
-                          {isVideo && realUrl && (
-                            <video
-                              src={realUrl}
-                              muted
-                              loop
-                              autoPlay
-                              playsInline
+                          {cardThumbUrl && (
+                            <img
+                              src={cardThumbUrl}
+                              alt=""
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                             />
                           )}
@@ -3378,6 +3594,7 @@ export const MeldStudioWindow: React.FC<MeldStudioWindowProps> = ({
             )}
           </div>
         </div>
+        )}
       </div>
 
       {/* BOTTOM-LEFT SETTINGS MODAL */}

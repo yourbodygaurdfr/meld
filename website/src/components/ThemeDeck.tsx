@@ -237,6 +237,7 @@ function DesktopDock() {
     <div className="dock glass-ui flex items-center justify-center" aria-hidden="true">
       <WindowsMark />
       <ExplorerMark />
+      <AppMark id="windhawk" colorful />
       <AppMark id="zen" colorful />
       <AppMark id="spotify" colorful />
       <AppMark id="weyv" colorful />

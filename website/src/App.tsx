@@ -290,7 +290,7 @@ export function App() {
         </section>
 
         <FeaturesSection deck={deck} />
-        <StudioShowcaseSection site={site} />
+        <StudioShowcaseSection deck={deck} />
         <IntegrationsSection deck={deck} current={currentApp} select={setCurrentApp} />
         <RequirementsSection apps={site.apps} />
         <FaqSection items={site.faq} />
@@ -305,7 +305,7 @@ export function App() {
             <img src="./favicon.svg" width="50" height="50" alt="" />
             <h2>{site.closing}</h2>
             <p className="end-sub">
-              Standalone 1.3 MB portable Windows x64 executable · Wallpaper Engine &amp; Lively Wallpaper · Free &amp; Open Source (MIT)
+              Standalone 1.4 MB portable Windows x64 executable · Windhawk, Wallpaper Engine &amp; Lively Wallpaper · Free &amp; Open Source (MIT)
             </p>
             <div className="actions flex flex-wrap items-center justify-center">
               <a href={downloadUrl} className="btn primary">

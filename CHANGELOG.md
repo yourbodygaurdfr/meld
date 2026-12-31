@@ -2,6 +2,30 @@
 
 All notable changes to **Meld** are documented in this file.
 
+## [1.8.0] - 2026-11-22
+
+### Added
+- **Dedicated Top-Level `Windhawk` Tab & Direct Module Settings Window (`windhawk.rs` & `WindhawkPage.tsx`)**:
+  - Added a top-bar **`Themes` | `Windhawk`** workspace switcher right in Meld Studio, completely separate from theme presets.
+  - Automatically discovers both **Standard** (`%ProgramData%\Windhawk\ModsSource` + `HKLM\SOFTWARE\Windhawk\Engine\Mods\<id>`) and **Portable** (`windhawk.ini` + `Engine\Mods\<id>.ini`) Windhawk installations (including Windhawk 2.0 per-user configs).
+  - Displays all downloaded Windhawk modules with individual **Enable / Disable** switches (`Disabled` + live `SettingsChangeTime` engine reload) and opens a **compact Module Settings window** when clicking any module so booleans, dropdowns (`$options`), sliders, numbers, hex colors, strings, and list rules can be edited and saved directly from Meld.
+- **Compact `Integrations` Tab in Settings (`Settings -> Integrations`)**:
+  - Added a clean, compact app integration list featuring each app's small custom SVG logo, integration name, and bouncy toggle button to individually enable or disable **Wallpaper Engine**, **Lively Wallpaper**, **Rainmeter**, **Weyv Desktop Lyrics**, **Spotify**, **Zen Browser**, and **Windhawk**.
+- **Bouncy Spring Animations Across the App (`index.css`)**:
+  - Added pure GPU-composited (`transform` + `opacity`) overshoot spring curves (`--meld-spring-bounce`) across tab pills, tab panels, workspaces, modals, buttons, Numpad keys, cards, and toggle switches.
+- **Streamlined Studio Header**:
+  - Removed redundant compatibility subtitle text next to the Meld logo for a cleaner top window bar.
+
+### Fixed & Optimized
+- **Fixed `Capture Screen` Button Doing Nothing (`scanner.rs`, `MeldStudioWindow.tsx`, `App.tsx`)**:
+  - Fixed a Windows 10/11 GDI capture bug where `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)` caused `GetDC(NULL)` `StretchBlt` captures to render Meld's window as a solid `#000000` black rectangle and fail frame validation. Meld now briefly hides its window and desktop overlays for ~2 DWM frames during explicit clean wallpaper capture, writes `{key}_capture.png`, restores focus immediately, prioritizes user-captured screens over auto-unpacked `.pkg` textures, and shows instant **`Capturing...` -> `Screen Captured!`** visual feedback.
+- **Eliminated Tab-Switch & Wallpaper Engine Preview Lag Spikes (`server.rs`, `scanner.rs`, `MeldStudioWindow.tsx`, `nativeBridge.ts`)**:
+  - Replaced simultaneous `<video autoPlay>` decoders inside Wallpaper Engine gallery cards with lightweight lazy static thumbnails (`<img loading="lazy" decoding="async" />` + `content-visibility: auto`), progressive scroll batching (`18` cards per batch), and instant search filtering — streaming live `<video>` strictly on the main stage.
+  - Replaced `Cache-Control: no-cache` with `Cache-Control: public, max-age=86400` on `/api/thumb`, `/api/media`, and `/api/skin-preview` so WebView2 keeps decoded images in memory across tab switches.
+  - Removed synchronous `PrintWindow` GDI skin captures from `/api/skin-preview` & `/api/skin-blueprint` (`fast_resolve_skin_ini_path`), added an in-memory wallpaper scan cache (`WALLPAPER_SCAN_CACHE`), and moved heavy `scene.pkg` decompression to on-demand background unpacking (`/api/ensure-wallpaper-media`).
+
+---
+
 ## [1.7.0] - 2026-11-22
 
 ### Added
